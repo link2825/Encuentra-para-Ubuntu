@@ -35,7 +35,27 @@ Para validar la migración automática en Link28, conserva TEST1 y usa el proced
 
 ## Activar actualizaciones desde GitHub
 
-El origen de producción es `https://link2825.github.io/Encuentra-para-Ubuntu/` y usa el canal `stable`. Se configura una sola vez siguiendo las instrucciones de activación y comprobando la huella pública que acompaña al [Release de Encuentra](https://github.com/link2825/Encuentra-para-Ubuntu/releases/latest).
+Con Encuentra instalado, configura una vez el origen estable. El comando comprueba la huella de la clave, verifica la firma del repositorio y activa el temporizador de Encuentra.
+
+```bash
+(
+  set -eu
+  printf '%s\n' '========== INICIO DEL RESULTADO =========='
+  trabajo=$(mktemp -d)
+  trap 'rm -r "$trabajo"; printf "%s\n" "========== FIN DEL RESULTADO =========="' EXIT
+  origen=https://link2825.github.io/Encuentra-para-Ubuntu
+  curl -fsS "$origen/encuentra-archive-keyring.gpg" -o "$trabajo/encuentra.gpg"
+  huella=$(gpg --batch --show-keys --with-colons "$trabajo/encuentra.gpg" | awk -F: '$1=="fpr" && !vista {print $10; vista=1}')
+  test "$huella" = 9F737F1658DC70B6C483BBFAF3BDB122DBFA41EC
+  curl -fsS "$origen/dists/stable/InRelease" -o "$trabajo/InRelease"
+  gpgv --keyring "$trabajo/encuentra.gpg" "$trabajo/InRelease"
+  sudo install -d -m 755 /etc/encuentra
+  sudo install -m 644 "$trabajo/encuentra.gpg" /usr/share/keyrings/encuentra-archive-keyring.gpg
+  printf '{"uri":"%s","channel":"stable"}\n' "$origen" | sudo tee /etc/encuentra/updates.json >/dev/null
+  sudo systemctl enable --now encuentra-update.timer
+  systemctl list-timers encuentra-update.timer
+)
+```
 
 ## Activación autorizada de una fuente firmada
 
