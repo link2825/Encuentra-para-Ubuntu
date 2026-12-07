@@ -17,9 +17,22 @@ gi.require_version('Gtk', '4.0')
 gi.require_version('Adw', '1')
 from gi.repository import Gtk, Adw, Gio, GLib, Gdk, Pango
 import engine
-from update_client import APP_LOCK, UpdatesGroup
+from update_client import APP_LOCK, UpdatesGroup, get_status
 
-VERSION = '0.8.12~test1'
+def package_version():
+    module = Path(__file__).resolve()
+    installed = module.with_name('VERSION')
+    if installed.is_file():
+        return installed.read_text().strip()
+    # Source execution (for example the GTK smoke test) reads the same
+    # control field that the build copies into the installed package.
+    control = module.parents[3] / 'DEBIAN/control'
+    return next(line.removeprefix('Version: ').strip() for line in control.read_text().splitlines()
+                if line.startswith('Version: '))
+
+
+VERSION = package_version()
+DISPLAY_VERSION = VERSION.split(':', 1)[-1].rsplit('-', 1)[0]
 CSS = '''
 window.encuentra {background:#211d29;}
 .search {
@@ -77,11 +90,17 @@ class Encuentra(Adw.Application):
         self.focus_check_id = 0
         self.selected_file = None
         self.metadata_serial = 0
+        self.background = False
+        self.resume_after_update = False
+        self.background_jobs = set()
 
     def do_command_line(self, command_line):
         args = command_line.get_arguments()
         if '--background' in args:
-            self.hold()
+            if not self.background:
+                self.background = True
+                self.hold()
+                GLib.timeout_add_seconds(2, self.check_background_update)
             # Background startup must not access widgets before build().
             # Index polling starts when the UI is constructed.
             if self.window is not None:
@@ -91,6 +110,25 @@ class Encuentra(Adw.Application):
         if '--settings' in args:
             self.preferences()
         return 0
+
+    def submit_background_job(self, function, *args):
+        future = self.pool.submit(function, *args)
+        self.background_jobs.add(future)
+        future.add_done_callback(lambda result: GLib.idle_add(self.background_jobs.discard, result))
+        return future
+
+    def check_background_update(self):
+        # Retire only a resident whose search and settings windows are hidden.
+        # A separate index worker holds its own shared lock until it finishes.
+        if (self.pending or self.background_jobs or
+                (self.window is not None and self.window.get_visible()) or
+                (self.preferences_dialog is not None and self.preferences_dialog.get_visible())):
+            return GLib.SOURCE_CONTINUE
+        if get_status().get('status') == 'deferred':
+            self.resume_after_update = True
+            self.quit()
+            return GLib.SOURCE_REMOVE
+        return GLib.SOURCE_CONTINUE
 
     def do_activate(self):
         if self.window is None:
@@ -221,7 +259,7 @@ class Encuentra(Adw.Application):
             self.pending = GLib.timeout_add(180, self.dispatch, q, False)
             if len(q) >= 3 and shutil.which('snap'):
                 serial = self.serial
-                f = self.pool.submit(self.find_store, q)
+                f = self.submit_background_job(self.find_store, q)
                 f.add_done_callback(lambda fut: GLib.idle_add(self.store_ready, serial, fut))
             self.status.set_text('Buscando…')
         else:
@@ -281,7 +319,7 @@ class Encuentra(Adw.Application):
         self.pending = 0; self.generation += 1
         gen = self.generation
         self.last_query = (q, natural)
-        future = self.pool.submit(self.lookup, q, natural)
+        future = self.submit_background_job(self.lookup, q, natural)
         future.add_done_callback(lambda f: GLib.idle_add(self.show_results, gen, f))
         return False
 
@@ -302,7 +340,7 @@ class Encuentra(Adw.Application):
         self.loading_more = True
         gen = self.generation
         q, natural = self.last_query
-        future = self.pool.submit(self.lookup, q, natural, len(self.files))
+        future = self.submit_background_job(self.lookup, q, natural, len(self.files))
         future.add_done_callback(lambda f: GLib.idle_add(self.append_results, gen, f))
 
     def append_results(self, gen, future):
@@ -441,7 +479,7 @@ class Encuentra(Adw.Application):
             label.add_css_class('metadata')
             dates.append(label)
         row.append(dates)
-        task = self.pool.submit(self.read_metadata, path, directory)
+        task = self.submit_background_job(self.read_metadata, path, directory)
         def update_row(future):
             if row.get_parent() is not None:
                 try:
@@ -545,7 +583,7 @@ class Encuentra(Adw.Application):
                 section.remove_css_class('selected')
                 if getattr(section, 'encuentra_path', None) == path:
                     section.add_css_class('selected')
-        future = self.pool.submit(self.read_metadata, path, directory)
+        future = self.submit_background_job(self.read_metadata, path, directory)
         future.add_done_callback(lambda f: GLib.idle_add(self.metadata_ready, serial, meta, f))
 
     @staticmethod
@@ -616,7 +654,8 @@ class Encuentra(Adw.Application):
             self.preferences_dialog.present()
             return
         config = engine.settings()
-        dialog = Adw.PreferencesWindow(transient_for=self.window, modal=True, title='Configuración de Encuentra')
+        dialog = Adw.PreferencesWindow(transient_for=self.window, modal=True,
+                                       title=f'Configuración de Encuentra — {DISPLAY_VERSION}')
         self.preferences_dialog = dialog
         dialog.connect('close-request', self.on_preferences_closed)
         dialog.set_default_size(650, 560)
@@ -937,9 +976,15 @@ def main():
             return 0 if engine.scan(force="--force" in sys.argv, progress=write_progress) else 2
         app = Encuentra()
         try:
-            return app.run(sys.argv)
+            result = app.run(sys.argv)
         finally:
             app.pool.shutdown(wait=True)
+    if app.resume_after_update:
+        # Replace the process after closing the GTK connection and releasing
+        # the lock. The waiting process cannot block the privileged updater.
+        client = str(Path(__file__).with_name('update_client.py'))
+        os.execv(sys.executable, [sys.executable, client, '--resume-background'])
+    return result
 
 
 if __name__ == '__main__':

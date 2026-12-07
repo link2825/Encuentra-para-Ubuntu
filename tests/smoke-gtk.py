@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import gui_gtk4
-from gi.repository import Adw, Gio, Gtk
+from gi.repository import Adw, Gio, GLib, Gtk
 import engine
 from update_client import UpdatesGroup
 
@@ -29,6 +29,8 @@ with patch.object(app, 'hold') as hold:
 app.activate()
 app.preferences()
 assert app.preferences_dialog.get_visible()
+assert app.preferences_dialog.get_title() == f'Configuración de Encuentra — {gui_gtk4.DISPLAY_VERSION}'
+assert gui_gtk4.DISPLAY_VERSION == gui_gtk4.VERSION.rsplit('-', 1)[0]
 group = next(widget for widget in app._walk(app.preferences_dialog)
              if isinstance(widget, UpdatesGroup))
 assert group.status_rows['installed'].get_subtitle() == gui_gtk4.VERSION
@@ -58,6 +60,23 @@ app.window.set_default_size(1150, 640)
 assert app.window.get_default_size() == (1150, 640)
 assert engine.is_remote('smb://example.invalid/archivos')
 assert isinstance(app.file_ref('smb://example.invalid/archivos'), Gio.File)
+with patch.object(gui_gtk4, 'get_status', return_value={'status': 'deferred'}):
+    assert app.check_background_update() == GLib.SOURCE_CONTINUE  # settings are visible
+    app.preferences_dialog.close()
+    assert app.check_background_update() == GLib.SOURCE_CONTINUE  # search is visible
+    app.window.hide()
+    with patch.object(app, 'pending', 1):
+        assert app.check_background_update() == GLib.SOURCE_CONTINUE
+    with patch.object(app, 'background_jobs', {object()}):
+        assert app.check_background_update() == GLib.SOURCE_CONTINUE
+    # The test populated the worker pool through the file details panel.
+    app.pool.shutdown()
+    context = GLib.MainContext.default()
+    while app.background_jobs:
+        assert context.iteration(False)
+    with patch.object(app, 'quit') as quit_app:
+        assert app.check_background_update() == GLib.SOURCE_REMOVE
+        assert app.resume_after_update
+        quit_app.assert_called_once()
 app.quit()
-app.pool.shutdown()
 print('GTK4: configuración, arranque en segundo plano, atajo, búsqueda local, selección, menú, panel y tamaño.')

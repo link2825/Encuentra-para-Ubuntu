@@ -6,6 +6,8 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
+import time
 import tempfile
 
 import gi
@@ -65,7 +67,8 @@ def notification(state):
     status = state.get('status')
     if status in ('available', 'deferred') and state.get('available'):
         version = state['available']
-        return f'available:{version}', 'Encuentra: nueva versión disponible', version
+        detail = f'{version}. Se instalará cuando Encuentra termine su actividad.' if status == 'deferred' else version
+        return f'available:{version}', 'Encuentra: nueva versión disponible', detail
     if status == 'complete':
         version = state.get('installed', '')
         return f'complete:{version}', 'Encuentra se ha actualizado correctamente', version
@@ -242,7 +245,19 @@ class UpdatesGroup(Adw.PreferencesGroup):
         self.refresh()
 
 
+def resume_background():
+    while get_status().get('pending'):
+        time.sleep(2)
+    # The terminal status can be saved just before the service unlocks.
+    with APP_LOCK.open() as lock:
+        fcntl.flock(lock, fcntl.LOCK_SH)
+    launcher = '/usr/bin/encuentra'
+    os.execv(launcher, [launcher, '--background'])
+
+
 if __name__ == '__main__':
+    if sys.argv[1:] == ['--resume-background']:
+        resume_background()
     # XDG autostart keeps notifications available when the GUI is closed.
     loop = GLib.MainLoop()
 
