@@ -16,7 +16,7 @@ El DEB original y su extracción están en el directorio hermano `respaldo-test4
 ## Validación pendiente
 
 1. En Ubuntu 26.04 con GNOME/Wayland, instala TEST4 y TEST1 en una VM con un recurso SMB autorizado. Comprueba el comportamiento de la interfaz y las notificaciones de escritorio.
-2. Usa un repositorio HTTPS de prueba con una clave exclusiva para validar Polkit, el arranque del ciclo automático por systemd, la pérdida de conectividad y la recuperación de una transacción fallida.
+2. Usa un repositorio HTTPS de prueba con una clave exclusiva para validar Polkit, el arranque del ciclo automático por systemd, la pérdida de conectividad y la recuperación tras una interrupción del sistema.
 3. Revisa custodia, rotación y respuesta a revocación antes de autorizar la clave de producción. Habilita Pages, prueba el endpoint y activa el repositorio únicamente en equipos autorizados.
 
 Los comandos y resultados están en [Actualizaciones](ACTUALIZACIONES.md), [Seguridad](SEGURIDAD-ACTUALIZACIONES.md) y [Pruebas](PRUEBAS-ACTUALIZACIONES.md).

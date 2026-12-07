@@ -53,7 +53,9 @@ with tempfile.TemporaryDirectory() as temporary:
                        check=True, env=env, capture_output=True)
         keys = subprocess.check_output(['gpg', '--with-colons', '--list-keys'], env=env, text=True)
         fingerprint = next(line.split(':')[9] for line in keys.splitlines() if line.startswith('fpr:'))
-        repo = temp / 'repo'
+        web_root = temp / 'www'
+        web_root.mkdir()
+        repo = web_root / 'working'
         subprocess.run([src / 'scripts/publish-apt', repo, fingerprint, test1], check=True, env=env)
         repo.chmod(0o755)
         work = temp / 'work'
@@ -68,19 +70,26 @@ with tempfile.TemporaryDirectory() as temporary:
         class Handler(http.server.SimpleHTTPRequestHandler):
             protocol_version = 'HTTP/1.1'
         server = http.server.ThreadingHTTPServer(('127.0.0.1', 0),
-                    partial(Handler, directory=str(repo)))
+                    partial(Handler, directory=str(web_root)))
         server.socket = context.wrap_socket(server.socket, server_side=True)
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        config = script.apt_options(work, f'https://localhost:{server.server_port}', 'testing',
-                                    repo / 'encuentra-archive-keyring.gpg')
         (temp / 'logs').mkdir()
-        with config.open('a') as options:
-            options.write(f'Acquire::https::CaInfo "{cert}";\n')
-            options.write(f'Dir::Log "{temp}/logs";\n')
-            options.write(f'Dir::State::status "{dpkg}/status";\n')
-            options.write(f'Dir::State::extended_states "{temp}/extended_states";\n')
-            for option in dpkg_opts:
-                options.write(f'DPkg::Options:: "{option}";\n')
+
+        def options_for(workdir, archive):
+            config_file = script.apt_options(
+                workdir, f'https://localhost:{server.server_port}/{archive.name}', 'testing',
+                repo / 'encuentra-archive-keyring.gpg',
+            )
+            with config_file.open('a') as options:
+                options.write(f'Acquire::https::CaInfo "{cert}";\n')
+                options.write(f'Dir::Log "{temp}/logs";\n')
+                options.write(f'Dir::State::status "{dpkg}/status";\n')
+                options.write(f'Dir::State::extended_states "{temp}/extended_states";\n')
+                for option in dpkg_opts:
+                    options.write(f'DPkg::Options:: "{option}";\n')
+            return config_file
+
+        config = options_for(work, repo)
 
         def run(*command, apt_config=None):
             command = list(command)
@@ -107,6 +116,33 @@ with tempfile.TemporaryDirectory() as temporary:
         script.upgrade(config, candidate, print)
         assert script.installed_version() == '0.8.12~test1'
         print('APT autentica, respeta el bloqueo real de dpkg y completa la actualización TEST4 → TEST1.')
+
+        broken_source = temp / 'broken-source'
+        subprocess.run(['dpkg-deb', '-R', test1, broken_source], check=True)
+        control = broken_source / 'DEBIAN/control'
+        control.write_text(control.read_text().replace('Version: 0.8.12~test1', 'Version: 0.8.12~test2'))
+        postinst = broken_source / 'DEBIAN/postinst'
+        postinst.write_text('#!/bin/sh\nprintf "%s\\n" "Fallo intencional de la prueba" >&2\nexit 42\n')
+        broken_deb = temp / 'broken.deb'
+        subprocess.run(['dpkg-deb', '--root-owner-group', '--build', broken_source, broken_deb], check=True)
+        broken_repo = web_root / 'broken'
+        subprocess.run([src / 'scripts/publish-apt', broken_repo, fingerprint, broken_deb], check=True, env=env)
+        broken_repo.chmod(0o755)
+        broken_work = temp / 'broken-work'
+        broken_work.mkdir()
+        config = options_for(broken_work, broken_repo)
+        candidate = script.available_version(config, script.installed_version(), 'testing')
+        assert candidate == '0.8.12~test2', candidate
+        try:
+            script.upgrade(config, candidate, print)
+            raise AssertionError('La instalación con postinst defectuoso fue aceptada')
+        except script.UpdateError as error:
+            assert str(error) == 'installation_error', error
+        audit = run('/usr/bin/dpkg', '--audit')
+        assert 'encuentra' in audit.stdout, audit.stdout + audit.stderr
+        subprocess.run(['dpkg', *dpkg_opts, '--install', test1], check=True)
+        assert script.installed_version() == '0.8.12~test1'
+        print('APT informa el fallo de postinst y la reinstalación manual recupera TEST1.')
     finally:
         if server is not None:
             server.shutdown()

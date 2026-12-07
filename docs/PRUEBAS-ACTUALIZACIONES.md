@@ -12,6 +12,7 @@ Ejecutadas el 7 de diciembre de 2026 en Ubuntu 26.04.1 LTS, APT 3.2.1ubuntu0.1, 
 | Repositorio inaccesible | APT devolvió un error por un archivo de repositorio local ausente. |
 | Sin Internet y bloqueo de APT | Se clasificó la falta de DNS con un caso controlado. APT rechazó la actualización ante un bloqueo real de dpkg en una raíz temporal y completó la transacción al liberarlo. Queda pendiente probar una red desconectada en VM. |
 | Instalación automática por APT | APT descargó TEST1 desde un origen HTTPS local con certificado efímero. La función de instalación del actualizador completó TEST4 → TEST1 con dpkg aislado. |
+| Recuperación tras fallo | Un paquete de prueba con `postinst` deliberadamente defectuoso produjo un error real de dpkg. El actualizador informó el fallo y la reinstalación manual dejó TEST1 configurado. |
 | Concurrencia e indexación | Un bloqueo compartido real aplazó la instalación simulada. Otra ejecución con el bloqueo de actualizador ocupado devolvió 75. Una transacción simulada con cambios ajenos a Encuentra fue rechazada. |
 | Preferencias y frecuencia | Se probaron desactivación de búsquedas, desactivación de instalaciones y cálculo del vencimiento a las 24 horas. Se verificaron las unidades de systemd y la expresión del calendario. |
 | Notificaciones | Se probaron activación, desactivación y deduplicación persistente con el envío simulado. Queda pendiente observar el aviso real en GNOME/Wayland. |
@@ -19,7 +20,7 @@ Ejecutadas el 7 de diciembre de 2026 en Ubuntu 26.04.1 LTS, APT 3.2.1ubuntu0.1, 
 | GTK4 y datos locales | La prueba en Xvfb y D-Bus privado abrió Configuración con los valores iniciales, ejercitó la ruta de arranque en segundo plano, guardó y recuperó un atajo en GSettings de memoria, indexó y buscó un archivo local, seleccionó y deseleccionó un resultado, comprobó el botón de menú, el panel de detalles y el tamaño solicitado de la ventana. |
 | SMB/GVfs | Se verificó la identificación de una URI SMB y su conversión a `Gio.File`. La sesión aislada no montó un recurso GVfs. |
 
-La suite de actualizaciones ejecutó **11 pruebas**. Xvfb registró avisos de portales GNOME/FUSE y de servicios Wayland ausentes. Las aserciones GTK pasaron con X11 virtual. La integración de Polkit en sesión activa, el ciclo automático iniciado por systemd, una instalación realmente fallida o interrumpida, la migración desde un DEB histórico real de `busca-ai` y la entrega HTTPS de Pages requieren la VM de aceptación.
+La suite de actualizaciones ejecutó **11 pruebas**. Xvfb registró avisos de portales GNOME/FUSE y de servicios Wayland ausentes. Las aserciones GTK pasaron con X11 virtual. La integración de Polkit en sesión activa, el ciclo automático iniciado por systemd, una interrupción por apagado, la migración desde un DEB histórico real de `busca-ai` y la entrega HTTPS de Pages requieren la VM de aceptación.
 
 ## Reproducción
 
