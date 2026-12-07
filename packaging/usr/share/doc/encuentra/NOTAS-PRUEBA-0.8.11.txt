@@ -1,0 +1,7 @@
+Encuentra 0.8.11~test1 - candidato de pruebas
+Novedades: menú contextual y botón de ubicación por resultado, copiar ruta/URI, panel de propiedades con tamaño, creación y modificación.
+Metadatos obtenidos bajo demanda; en SMB/GVfs la fecha de creación puede no estar disponible.
+La opción Copiar archivo ofrece text/uri-list para pegar en gestores compatibles.
+La apertura de ubicación en recursos remotos abre la carpeta contenedora.
+No se modifica la base de datos ni la configuración del usuario.
+Validación de GUI real pendiente en Ubuntu 26.04 GNOME Wayland.

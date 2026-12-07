@@ -1,5 +1,5 @@
 Package: encuentra
-Version: 0.8.10-2
+Version: 0.8.11~test4
 Architecture: all
 Maintainer: Encuentra
 Depends: python3 (>= 3.10), python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1

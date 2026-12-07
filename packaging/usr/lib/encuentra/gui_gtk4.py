@@ -15,10 +15,10 @@ from urllib.parse import quote, unquote
 import gi
 gi.require_version('Gtk', '4.0')
 gi.require_version('Adw', '1')
-from gi.repository import Gtk, Adw, Gio, GLib, Gdk
+from gi.repository import Gtk, Adw, Gio, GLib, Gdk, Pango
 import engine
 
-VERSION = '0.8.7'
+VERSION = '0.8.11~test4'
 CSS = '''
 window.encuentra {background:#211d29;}
 .search {
@@ -33,11 +33,25 @@ window.encuentra {background:#211d29;}
     outline-color:#3584E4;
     box-shadow:0 0 0 1px #3584E4;
 }
-.section {background:#35303f;border-radius:14px;padding:10px;}
+.section {background:#35303f;border:1px solid #655a73;border-radius:15px;padding:12px;}
 .section-title {font-weight:bold;font-size:15px;}
 .result {background:transparent;border:0;box-shadow:none;}
 .result:hover {background:#554364;}
 .muted {opacity:0.75;font-size:12px;}
+.file-row {border:1px solid transparent;border-radius:11px;padding:8px;min-height:54px;}
+.file-row:hover {background:#50435f;}
+.file-row.selected {background:#315b9a;border-color:#5b92e6;}
+.file-name {font-weight:700;font-size:15px;}
+.metadata {font-size:12px;}
+.file-row:selected, .file-row.selected {background:#31569a;}
+.file-details {background:#35303f;border:1px solid #655a73;border-radius:16px;padding:18px;min-height:160px;}
+.file-actions button {border-radius:12px;}
+.file-menu button {min-height:34px; border-radius:7px;}
+.file-menu button:hover {background:#315b9a;}
+.file-row button {min-width:32px; min-height:32px; padding:4px;}
+.file-row.selected {background:#2357a9; border-color:#5288e7;}
+.file-path {color:#8cbcff;}
+
 '''
 
 class Encuentra(Adw.Application):
@@ -60,12 +74,17 @@ class Encuentra(Adw.Application):
         self.scan_last = None
         self.preferences_dialog = None
         self.focus_check_id = 0
+        self.selected_file = None
+        self.metadata_serial = 0
 
     def do_command_line(self, command_line):
         args = command_line.get_arguments()
         if '--background' in args:
             self.hold()
-            self.refresh()
+            # Background startup must not access widgets before build().
+            # Index polling starts when the UI is constructed.
+            if self.window is not None:
+                self.poll_index()
             return 0
         self.activate()
         if '--settings' in args:
@@ -82,7 +101,7 @@ class Encuentra(Adw.Application):
         self.window = Adw.ApplicationWindow(application=self, title='Encuentra')
         self.window.set_icon_name('encuentra')
         self.window.connect('notify::is-active', self.on_window_active)
-        self.window.set_default_size(700, 75)
+        self.window.set_default_size(1080, 75)
         self.window.add_css_class('encuentra')
         provider = Gtk.CssProvider()
         provider.load_from_data(CSS.encode())
@@ -111,6 +130,10 @@ class Encuentra(Adw.Application):
         self.poll_index()
         self.scroll = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
         main.append(self.scroll)
+        self.details = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        self.details.add_css_class("file-details")
+        self.details.set_visible(False)
+        main.append(self.details)
         self.sections = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         self.scroll.set_child(self.sections)
         keys = Gtk.EventControllerKey()
@@ -147,7 +170,8 @@ class Encuentra(Adw.Application):
             return GLib.SOURCE_REMOVE
         if self.has_visible_popover(self.window):
             return GLib.SOURCE_REMOVE
-        self.window.hide()
+        # Do not hide on focus loss: GNOME may temporarily deactivate the
+        # window during a resize or when interacting with window decorations.
         return GLib.SOURCE_REMOVE
 
     def key_pressed(self, controller, keyval, keycode, state):
@@ -166,7 +190,7 @@ class Encuentra(Adw.Application):
         self.status.set_visible(active)
         self.index_status.set_visible(active)
         self.window.set_resizable(active)
-        self.window.set_default_size(700, 500 if active else 75)
+        self.window.set_default_size(1080, 690 if active else 75)
         if not active:
             self.window.set_size_request(-1, -1)
 
@@ -180,6 +204,9 @@ class Encuentra(Adw.Application):
             GLib.source_remove(self.pending); self.pending = 0
         q = self.entry.get_text().strip()
         self.apps = []; self.files = []; self.shop = []
+        self.metadata_serial += 1
+        self.selected_file = None
+        self.details.set_visible(False)
         self.has_more = False; self.last_query = None
         if self.natural(q):
             prefix = engine.settings().get('search_prefix', 'ia')
@@ -340,12 +367,216 @@ class Encuentra(Adw.Application):
             for path, name, modified, available, directory in self.files:
                 stamp = dt.datetime.fromtimestamp(modified).strftime('%d/%m/%Y %H:%M') if modified else 'Fecha desconocida'
                 detail = f'{unquote(path)} · Modificado: {stamp}' if available else 'Ubicación no disponible'
-                self.item(panel, name, detail, 'folder' if directory else 'text-x-generic', lambda path=path, directory=directory: self.open_file(path, directory))
+                self.file_item(panel, path, name, detail, directory, available, modified)
         if self.has_more:
             panel = self.section('Más resultados')
             button = Gtk.Button(label='Cargar 100 resultados más')
             button.connect('clicked', self.load_more)
             panel.append(button)
+
+    @staticmethod
+    def file_ref(path):
+        return Gio.File.new_for_uri(path) if '://' in path else Gio.File.new_for_path(path)
+
+    def clipboard_path(self, path):
+        Gdk.Display.get_default().get_clipboard().set_text(unquote(path))
+
+    def clipboard_file(self, path):
+        uri = self.file_ref(path).get_uri()
+        provider = Gdk.ContentProvider.new_for_bytes('text/uri-list', GLib.Bytes.new((uri + '\r\n').encode()))
+        Gdk.Display.get_default().get_clipboard().set_content(provider)
+
+    def open_location(self, path):
+        try:
+            file = self.file_ref(path)
+            # Nautilus --select supports local paths; URI handling varies by backend.
+            if file.get_path() and shutil.which('nautilus'):
+                subprocess.Popen(['nautilus', '--select', file.get_path()])
+            else:
+                parent = file.get_parent()
+                if parent is None:
+                    raise ValueError('No se pudo determinar la carpeta')
+                Gio.AppInfo.launch_default_for_uri(parent.get_uri(), None)
+        except (GLib.Error, OSError, ValueError) as exc:
+            self.status.set_text('No se pudo abrir la ubicación: ' + str(exc))
+
+    @staticmethod
+    def file_icon(path, directory, pixel_size=40):
+        file = Encuentra.file_ref(path)
+        try:
+            content_type, _ = Gio.content_type_guess(file.get_basename() or '', None)
+            icon = Gio.content_type_get_icon('inode/directory' if directory else content_type)
+            img = Gtk.Image.new_from_gicon(icon)
+        except (GLib.Error, ValueError, TypeError):
+            img = Gtk.Image.new_from_icon_name('folder-symbolic' if directory else 'text-x-generic-symbolic')
+        img.set_pixel_size(pixel_size)
+        return img
+
+    def file_item(self, panel, path, name, detail, directory, available, modified):
+        row = Gtk.Box(spacing=10)
+        row.add_css_class('file-row')
+        row.encuentra_path = path
+        row.append(self.file_icon(path, directory, 42))
+        text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        text.set_hexpand(True)
+        text.set_size_request(240, -1)
+        row.append(text)
+        title = Gtk.Label(label=name, xalign=0, ellipsize=Pango.EllipsizeMode.END)
+        title.add_css_class('file-name')
+        text.append(title)
+        subtitle = Gtk.Label(label=unquote(path) if available else 'Ubicación no disponible', xalign=0, ellipsize=Pango.EllipsizeMode.END)
+        subtitle.add_css_class('muted')
+        text.append(subtitle)
+        row.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
+        size = Gtk.Label(label='…', width_chars=9, xalign=0.5)
+        size.add_css_class('metadata')
+        row.append(size)
+        row.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
+        dates = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        dates.set_size_request(222, -1)
+        created = Gtk.Label(label='Creado: consultando…', xalign=0, ellipsize=Pango.EllipsizeMode.END)
+        changed = Gtk.Label(label='Modificado: ' + (dt.datetime.fromtimestamp(modified).strftime('%d/%m/%Y %H:%M') if modified else 'No disponible'), xalign=0)
+        for label in (created, changed):
+            label.add_css_class('metadata')
+            dates.append(label)
+        row.append(dates)
+        task = self.pool.submit(self.read_metadata, path, directory)
+        def update_row(future):
+            if row.get_parent() is not None:
+                try:
+                    lines = future.result().splitlines()
+                    size.set_text(lines[0].removeprefix('Tamaño: ') if lines else 'No disponible')
+                    created.set_text(lines[1] if len(lines) > 1 else 'Creado: No disponible')
+                except Exception:
+                    pass
+            return GLib.SOURCE_REMOVE
+        task.add_done_callback(lambda future: GLib.idle_add(update_row, future))
+        folder = Gtk.Button(icon_name='folder-open-symbolic', tooltip_text='Abrir ubicación')
+        folder.connect('clicked', lambda *_: self.open_location(path))
+        row.append(folder)
+        menu = Gtk.Popover()
+        menu.set_has_arrow(False)
+        actions = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        actions.add_css_class('file-menu')
+        actions.set_margin_top(6); actions.set_margin_bottom(6)
+        actions.set_margin_start(6); actions.set_margin_end(6)
+        for label, icon_name, callback in (
+            ('Abrir ubicación del archivo', 'folder-open-symbolic', lambda: self.open_location(path)),
+            ('Copiar', 'edit-copy-symbolic', lambda: self.clipboard_file(path)),
+            ('Copiar ruta del archivo', 'insert-link-symbolic', lambda: self.clipboard_path(path)),
+            ('Propiedades del archivo…', 'dialog-information-symbolic', lambda: self.select_file(path, name, directory)),
+        ):
+            btn = Gtk.Button()
+            btn.add_css_class('flat')
+            content = Gtk.Box(spacing=12)
+            content.append(Gtk.Image.new_from_icon_name(icon_name))
+            content.append(Gtk.Label(label=label, xalign=0))
+            btn.set_child(content)
+            btn.connect('clicked', lambda _b, cb=callback: (menu.popdown(), cb()))
+            actions.append(btn)
+        menu.set_child(actions)
+        more = Gtk.MenuButton(icon_name='view-more-symbolic', tooltip_text='Opciones del archivo')
+        more.set_popover(menu)
+        row.append(more)
+        click = Gtk.GestureClick(button=0)
+        def clicked(gesture, count, x, y):
+            button = gesture.get_current_button()
+            if button == 3:
+                self.select_file(path, name, directory, toggle=False)
+                menu.popup()
+            elif button == 1:
+                if count == 2:
+                    self.open_file(path, directory)
+                else:
+                    self.select_file(path, name, directory)
+        click.connect('pressed', clicked)
+        row.add_controller(click)
+        panel.append(row)
+
+    def select_file(self, path, name, directory, toggle=True):
+        if toggle and self.selected_file == path:
+            self.selected_file = None
+            self.metadata_serial += 1
+            self.details.set_visible(False)
+            for section in self._walk(self.sections):
+                if isinstance(section, Gtk.Box) and 'file-row' in section.get_css_classes():
+                    section.remove_css_class('selected')
+            return
+        self.selected_file = path
+        self.metadata_serial += 1
+        serial = self.metadata_serial
+        while child := self.details.get_first_child():
+            self.details.remove(child)
+        self.details.append(self.file_icon(path, directory, 76))
+        self.details.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
+        info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
+        info.set_hexpand(True)
+        self.details.append(info)
+        title = Gtk.Label(label=name, xalign=0)
+        title.add_css_class('section-title')
+        info.append(title)
+        pathline = Gtk.Box(spacing=7)
+        pathline.append(Gtk.Label(label='Ubicación:', xalign=0))
+        route = Gtk.Label(label=unquote(path), xalign=0, wrap=True, selectable=True)
+        route.set_hexpand(True)
+        route.add_css_class('file-path')
+        pathline.append(route)
+        copy = Gtk.Button(icon_name='edit-copy-symbolic', tooltip_text='Copiar ruta')
+        copy.add_css_class('flat')
+        copy.connect('clicked', lambda *_: self.clipboard_path(path))
+        pathline.append(copy)
+        info.append(pathline)
+        meta = Gtk.Label(label='Consultando tamaño y fechas…', xalign=0, wrap=True)
+        info.append(meta)
+        actions = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        actions.set_valign(Gtk.Align.CENTER)
+        actions.add_css_class('file-actions')
+        self.details.append(actions)
+        location = Gtk.Button()
+        location.set_child(Gtk.Box(spacing=8))
+        location.get_child().append(Gtk.Image.new_from_icon_name('folder-open-symbolic'))
+        location.get_child().append(Gtk.Label(label='Abrir ubicación'))
+        location.connect('clicked', lambda *_: self.open_location(path))
+        actions.append(location)
+        self.details.set_visible(True)
+        for section in self._walk(self.sections):
+            if isinstance(section, Gtk.Box) and 'file-row' in section.get_css_classes():
+                section.remove_css_class('selected')
+                if getattr(section, 'encuentra_path', None) == path:
+                    section.add_css_class('selected')
+        future = self.pool.submit(self.read_metadata, path, directory)
+        future.add_done_callback(lambda f: GLib.idle_add(self.metadata_ready, serial, meta, f))
+
+    @staticmethod
+    def _walk(widget):
+        child = widget.get_first_child()
+        while child is not None:
+            yield child
+            yield from Encuentra._walk(child)
+            child = child.get_next_sibling()
+
+    @staticmethod
+    def read_metadata(path, directory):
+        try:
+            file = Encuentra.file_ref(path)
+            info = file.query_info('standard::size,time::created,time::modified', Gio.FileQueryInfoFlags.NONE, None)
+            size = 'Carpeta' if directory else (GLib.format_size(info.get_size()) if info.has_attribute('standard::size') else 'No disponible')
+            def date(key):
+                if not info.has_attribute(key):
+                    return 'No disponible'
+                seconds = info.get_attribute_uint64(key)
+                return dt.datetime.fromtimestamp(seconds).strftime('%d/%m/%Y %H:%M') if seconds else 'No disponible'
+            return f'Tamaño: {size}\nCreado: {date("time::created")}\nModificado: {date("time::modified")}'
+        except (GLib.Error, OSError) as exc:
+            return 'Metadatos no disponibles: ' + str(exc)
+
+    def metadata_ready(self, serial, label, future):
+        if serial == self.metadata_serial:
+            try:
+                label.set_text(future.result())
+            except Exception as exc:
+                label.set_text('No se pudieron consultar los metadatos: ' + str(exc))
+        return GLib.SOURCE_REMOVE
 
     def launch_app(self, app):
         try:
@@ -480,7 +711,7 @@ class Encuentra(Adw.Application):
         shortcuts.add(Adw.ActionRow(title='Intro', subtitle='Abrir el primer resultado'))
         shortcuts.add(Adw.ActionRow(title='Ctrl + L', subtitle='Enfocar la barra de búsqueda'))
         version_group = Adw.PreferencesGroup()
-        version_row = Adw.ActionRow(title='Encuentra', subtitle='Versión 0.8.10')
+        version_row = Adw.ActionRow(title='Encuentra', subtitle='Versión 0.8.11 prueba 1')
         version_group.add(version_row)
         page.add(version_group)
         dialog.present()
