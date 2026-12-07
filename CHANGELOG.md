@@ -1,5 +1,11 @@
 # Historial de versiones
 
+## 0.8.12 — estable (`0.8.12-1` en Debian)
+
+- Configuración obtiene su título de la misma versión que usa el paquete Debian. El panel de actualizaciones conserva la versión Debian completa.
+- El residente en segundo plano se retira al detectar una actualización aplazada si la búsqueda y Configuración están ocultas y no quedan tareas. Se vuelve a iniciar en segundo plano al terminar la operación.
+- La programación conserva el canal estable, el intervalo de 24 horas y las preferencias del usuario.
+
 ## 0.8.12~test1
 
 - Recuperación de la interfaz aprobada de 0.8.11~test4.

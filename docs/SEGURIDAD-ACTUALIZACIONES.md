@@ -18,3 +18,7 @@ Se eligió `apt-ftparchive` de `apt-utils` para un archivo estático de un solo 
 4. El archivo firmado caduca a los siete días. Renueva la firma y publica el snapshot aprobado antes del vencimiento, aunque el contenido se mantenga. La renovación requiere la misma autorización de publicación. Comprueba el endpoint real y su firma antes de entregar el anillo a los equipos.
 
 El 7 de diciembre de 2026 el repositorio de GitHub era público y la URL de proyecto `https://link2825.github.io/Encuentra-para-Ubuntu/` devolvió HTTP 404. Están pendientes la aprobación de custodia de claves, la habilitación de Pages y la puesta en servicio del repositorio.
+
+## Promoción 0.8.12
+
+La versión visible es `0.8.12` y la revisión Debian es `0.8.12-1`. El flujo de GitHub Actions compila la revisión del control Debian y conserva la verificación del canal estable y la aprobación de los entornos de firma y Pages. La etiqueta local de publicación es `v0.8.12`. Para la validación temporal, la clave APT de laboratorio solo se usa en `Signed-By` y el certificado TLS solo se incorpora al conjunto de certificados que ve el servicio de Encuentra en su espacio de nombres. [apt-secure](https://manpages.debian.org/unstable/apt/apt-secure.8.en.html) · [GitHub Pages](https://docs.github.com/en/pages).

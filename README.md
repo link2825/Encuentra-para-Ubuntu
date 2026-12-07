@@ -2,9 +2,9 @@
 
 ![Encuentra: búsqueda de aplicaciones y archivos](docs/capturas/01-encuentra.png)
 
-**Versión estable: 0.8.10-2** · Ubuntu 26.04 · GTK 4 y libadwaita
+**Última versión publicada: 0.8.10-2** · Ubuntu 26.04 · GTK 4 y libadwaita
 
-**Prueba local 0.8.12~test1** · [Actualizaciones para Ubuntu 26.04](docs/ACTUALIZACIONES.md) · [Resultados de pruebas](docs/PRUEBAS-ACTUALIZACIONES.md)
+**0.8.12 estable preparada para publicación** · Paquete Debian `0.8.12-1` · [Actualizaciones para Ubuntu 26.04](docs/ACTUALIZACIONES.md) · [Resultados de pruebas](docs/PRUEBAS-ACTUALIZACIONES.md)
 
 Encuentra es un buscador de archivos, carpetas y aplicaciones para Ubuntu. Utiliza un índice SQLite local y permite incluir carpetas del equipo y ubicaciones de red SMB/GVfs.
 
@@ -38,15 +38,14 @@ Los datos del usuario se conservan en `~/.local/share/busca-ai/`. La base de dat
 
 ## Estado de la versión
 
-Se verificó en Ubuntu que una unidad montada en `/mnt/secundario-vm` tenía 3,222 elementos en disco y los mismos 3,222 elementos registrados en SQLite, sin faltantes ni registros obsoletos. La interfaz GTK 4, las búsquedas y el icono transparente se comprobaron visualmente. La detección de conflictos con atajos globales de GNOME no está garantizada para todas las extensiones.
+Se verificó en Ubuntu que una unidad de pruebas tenía 3,222 elementos en disco y los mismos 3,222 elementos registrados en SQLite, sin faltantes ni registros obsoletos. La interfaz GTK 4, las búsquedas y el icono transparente se comprobaron visualmente. La detección de conflictos con atajos globales de GNOME no está garantizada para todas las extensiones.
 
 ## Compilación del paquete
 
 El directorio `packaging/` contiene la estructura extraída del paquete Debian de esta versión. Para reconstruirlo:
 
 ```bash
-mkdir -p dist
-dpkg-deb --build --root-owner-group packaging dist/encuentra_0.8.10-2_all.deb
+./build-deb.sh
 ```
 
-Consulta `docs/GUIA.md` para más detalles.
+Consulta la [guía de uso](docs/GUIA.md) y el [procedimiento de recuperación](docs/ACTUALIZACIONES.md#recuperación-de-test1).

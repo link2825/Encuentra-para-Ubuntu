@@ -1,22 +1,16 @@
-# Continuidad de Encuentra 0.8.12~test1
+# Continuidad de Encuentra 0.8.12 estable
 
-La rama local `desarrollo/0.8.12-test1` parte de `origin/main` en `14b6b42`. El commit `b2df684` recupera TEST4 sobre ese historial. La rama `recuperacion/test4` y la etiqueta local `recuperacion-0.8.11-test4` conservan la extracción independiente. El directorio inicial de Codex tenía un `.git` vacío. El repositorio recuperado vive en el subdirectorio `desarrollo`.
-
-## Integridad del punto de recuperación
+La rama `desarrollo/0.8.12-estable` promueve la entrega aprobada de TEST1, que se conserva en `recuperacion/0.8.12-test1` y en el commit `870c7f1`. La rama TEST1 parte de `origin/main` en `14b6b42`. El commit `b2df684` recupera TEST4 sobre el historial oficial. Las referencias `recuperacion/test4` y `recuperacion-0.8.11-test4` conservan la extracción anterior.
 
 | Elemento | SHA‑256 |
 | --- | --- |
-| `encuentra_0.8.11-test4_all.deb` | `384e6996daeaea966c9a8353e1fb3c1cb2160a54499472967503c68e07272f6f` |
-| `gui_gtk4.py` de TEST4, instalado y extraído del DEB | `e41899da1b05fb54239765aab8d0e40e77dd1189cea5f1593bf94a3cd62f2246` |
+| `encuentra_0.8.12-1_all.deb` | `a91f5ba4d39d672a80bba33d0d68942999c9a3ad6b0b9d34dccbbeb1d2fe5d9c` |
+| `encuentra_0.8.12-test1_all.deb` de recuperación | `fb0c5797a35b287f09591da40db504e675f03aedf3016f146968a0c340b923c9` |
+| `encuentra_0.8.11-test4_all.deb` de recuperación | `384e6996daeaea966c9a8353e1fb3c1cb2160a54499472967503c68e07272f6f` |
+| `gui_gtk4.py` de TEST4 original | `e41899da1b05fb54239765aab8d0e40e77dd1189cea5f1593bf94a3cd62f2246` |
 
-La comparación con `origin/main` encontró cambios en la GUI y en la versión del control Debian, las notas de TEST4 y la eliminación de un archivo bytecode versionado. El motor SQLite y el contenido del lanzador coinciden. La rama de trabajo conserva el permiso ejecutable del lanzador en Git y el resto de los archivos documentales del historial oficial.
+Antes de editar, el equipo principal tenía instalado `0.8.12~test1`. La copia de SQLite se obtuvo con la API de respaldo en modo de lectura y pasó `PRAGMA quick_check`. La configuración se comparó byte por byte y ambos archivos conservaron propietario, grupo y modo. El respaldo de datos y el DEB original están en un directorio privado bajo `~/.local/share/encuentra-recuperacion/`, fuera de Git. La configuración y la base de datos de la VM fueron generadas para el laboratorio.
 
-El DEB original y su extracción están en el directorio hermano `respaldo-test4.LkFtEj`. El respaldo privado de `files.db` y `config.json` vive en `~/.local/share/encuentra-recuperacion/test4.2eidHI`. Se obtuvo con la API de copia de SQLite en modo de lectura, se validó con `quick_check` y se verificó la copia a almacenamiento privado. Los datos personales están fuera de Git y del disco compartido del proyecto.
+El siguiente paso requiere autorización para aplicar los cambios de laboratorio en Link28. La publicación de `v0.8.12` y la activación del repositorio de producción requieren una autorización independiente después de la validación. El último Release público comprobado fue `v0.8.10-2` y la URL de GitHub Pages respondió HTTP 404. El artefacto histórico se registra en el manifiesto de retención con el SHA‑256 de su Release.
 
-## Validación pendiente
-
-1. En Ubuntu 26.04 con GNOME/Wayland, instala TEST4 y TEST1 en una VM con un recurso SMB autorizado. Comprueba el comportamiento de la interfaz y las notificaciones de escritorio.
-2. Usa un repositorio HTTPS de prueba con una clave exclusiva para validar Polkit, el arranque del ciclo automático por systemd, la pérdida de conectividad y la recuperación tras una interrupción del sistema.
-3. Revisa custodia, rotación y respuesta a revocación antes de autorizar la clave de producción. Habilita Pages, prueba el endpoint y activa el repositorio únicamente en equipos autorizados.
-
-Los comandos y resultados están en [Actualizaciones](ACTUALIZACIONES.md), [Seguridad](SEGURIDAD-ACTUALIZACIONES.md) y [Pruebas](PRUEBAS-ACTUALIZACIONES.md).
+Consulta el [procedimiento de laboratorio y reversión](ACTUALIZACIONES.md), la [seguridad de publicación](SEGURIDAD-ACTUALIZACIONES.md) y las [pruebas](PRUEBAS-ACTUALIZACIONES.md).

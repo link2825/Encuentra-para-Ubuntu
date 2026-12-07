@@ -1,4 +1,33 @@
-# Pruebas de Encuentra 0.8.12~test1
+# Pruebas de actualizaciones de Encuentra
+
+## Validación de 0.8.12 estable
+
+Ejecutada el 7 de diciembre de 2026 en una VM KVM con Ubuntu 26.04.1, systemd, APT 3.2.1 y GNOME Shell 50.1/Wayland. Hora de Cancún (UTC−05:00).
+
+| Hora | Evidencia |
+| --- | --- |
+| 11:22:52 | El temporizador inició el servicio de TEST1. APT leyó `InRelease` y `Packages.gz` de la suite `stable`. El estado quedó `deferred`, con TEST1 instalado y `0.8.12-1` pendiente. |
+| 11:23:53 y 11:24:54 | El servicio se activó de nuevo. TEST1 mantuvo el bloqueo y siguió instalado. |
+| 11:25:19 | El notificador envió a GNOME el aviso de nueva versión. |
+| 11:25:20 | Se cerró en la VM el proceso TEST1 en segundo plano, tras comprobar que era el usuario de pruebas y que no había indexador. |
+| 11:25:55 | El temporizador inició una nueva comprobación. El servidor HTTPS registró la descarga de `encuentra_0.8.12-1_all.deb`. |
+| 11:25:56 | dpkg registró `status installed encuentra:all 0.8.12-1`. systemd registró `Result=success` y `ExecMainStatus=0`. |
+| 11:26:19 | El notificador envió a GNOME el aviso de actualización completada. |
+
+Se validó `InRelease` con `gpgv` y se comparó byte por byte el DEB del repositorio con el artefacto de entrega. TEST1 accedió a APT con el anillo exclusivo mediante `Signed-By`. Se instaló la versión estable mediante los disparos del temporizador. El certificado TLS de laboratorio solo estuvo disponible para la unidad de Encuentra.
+
+- **Versiones Debian.** `dpkg --compare-versions` confirmó `0.8.12~test1 < 0.8.12-1 < 0.8.12-2 < 0.8.13-1`.
+- **Datos y ajustes.** SQLite y `config.json` de la VM conservaron sus sumas SHA‑256. Se comprobó el atajo guardado con GSettings, un solo lanzador y un único residente al invocar dos veces `--background`.
+- **Interfaz instalada.** GTK en Wayland mostró «Configuración de Encuentra — 0.8.12» y «Versión instalada» mostró `0.8.12-1`. Las preferencias mostraron el canal estable, las opciones activadas y 24 horas. Xvfb cubrió además la selección, el menú, el panel y la coordinación de búsquedas pendientes y ventanas abiertas.
+- **SMB/GVfs.** Se montó un recurso Samba real de solo lectura en la VM. El motor de Encuentra indexó y encontró un archivo SMB y uno local. SQLite pasó `quick_check` después de la búsqueda.
+- **Residente de 0.8.12 estable.** Para verificar el traspaso sin producir otra versión, se sembró en la VM un estado pendiente con la versión ya instalada. El residente cedió su bloqueo, el temporizador comprobó el repositorio y determinó que estaba al día, y el residente volvió a iniciarse con el mismo PID. La prueba conservó un solo residente y no efectuó una segunda instalación.
+- **Cierre del laboratorio.** Se detuvo el temporizador de la VM y se retiraron la fuente, el anillo y los dos drop-ins. `systemctl cat` volvió a mostrar la unidad original y el valor predeterminado de comprobación quedó en 24 horas.
+- **Notificaciones.** El monitor D-Bus observó un envío original para disponibilidad y otro para finalización. GNOME reenviaba una copia interna de cada mensaje. Ambos avisos quedaron registrados una sola vez en el historial de deduplicación del usuario. TEST1 mostró el aviso de versión disponible durante el aplazamiento. El aplazamiento también consta como estado `deferred`. La notificación de reinicio manual no correspondió a este ciclo.
+- **Red.** Se desconectó solo la red del servicio en la VM mediante `PrivateNetwork=yes`. APT registró `Network is unreachable`, Encuentra mostró `offline` y GNOME recibió el aviso de error. Se retiró el aislamiento y la siguiente comprobación del temporizador volvió a `current`. Se adelantó la comprobación con una marca de tiempo antigua del estado de prueba, conservando la preferencia de 24 horas.
+- **Polkit.** Se leyó la política efectiva y se comprobó el rechazo de un proceso que no se había autenticado. El ciclo programado terminó sin contraseña tras el aprovisionamiento inicial del administrador en la VM. Queda pendiente confirmar el diálogo interactivo en Link28.
+- **Regresión de seguridad.** Pasaron las 11 pruebas automatizadas. APT volvió a rechazar firma inválida, DEB manipulado y repositorio ausente. Se comprobó el filtro estable, el descenso, los bloqueos y la deduplicación. Las pruebas previas en raíz temporal conservan la evidencia de un bloqueo real de dpkg y de recuperación tras un fallo deliberado de `postinst`.
+
+## Evidencia histórica de TEST1
 
 Ejecutadas el 7 de diciembre de 2026 en Ubuntu 26.04.1 LTS, APT 3.2.1ubuntu0.1, dpkg 1.23.7ubuntu1 y systemd 259.9. La instalación principal conservó TEST4.
 
