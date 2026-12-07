@@ -1,0 +1,109 @@
+name: Encuentra APT
+on:
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: Deploy the verified archive to GitHub Pages
+        type: boolean
+        default: false
+      include_stable:
+        description: Authorize stable packages in this archive
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: encuentra-apt
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y apt-utils dpkg-dev gnupg python3-apt python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 desktop-file-utils xvfb xauth dbus gnome-settings-daemon
+      - name: Build and test
+        run: |
+          ./build-deb.sh dist/ci
+          scripts/test-updates
+          scripts/test-gtk
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: encuentra-deb
+          path: dist/ci/
+          if-no-files-found: error
+
+  sign:
+    needs: build
+    if: github.ref == 'refs/heads/main' && inputs.deploy
+    runs-on: ubuntu-26.04
+    environment: encuentra-apt-signing
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: encuentra-deb
+          path: dist
+      - name: Install publishing dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y apt-utils gnupg
+      - name: Retrieve approved retained packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir retained
+          while read -r tag asset hash; do
+            [[ -z $tag || $tag == \#* ]] && continue
+            [[ $tag =~ ^[A-Za-z0-9._/-]+$ && $asset =~ ^encuentra_[A-Za-z0-9.~+-]+_all\.deb$ && $hash =~ ^[a-f0-9]{64}$ ]]
+            [[ ! -e retained/$asset ]]
+            gh release download --repo "$GITHUB_REPOSITORY" --dir retained --pattern "$asset" -- "$tag"
+            printf '%s  %s\n' "$hash" "retained/$asset" | sha256sum -c
+          done < apt/retained.tsv
+      - name: Sign and verify
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+          APT_SIGNING_FINGERPRINT: ${{ vars.APT_SIGNING_FINGERPRINT }}
+          INCLUDE_STABLE: ${{ inputs.include_stable }}
+        run: |
+          shopt -s nullglob
+          packages=(dist/*.deb retained/*.deb)
+          (cd dist && sha256sum -c SHA256SUMS)
+          for deb in "${packages[@]}"; do
+            version=$(dpkg-deb -f "$deb" Version)
+            if [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$ && $INCLUDE_STABLE != true ]]; then
+              printf 'La publicación estable requiere autorización explícita.\n' >&2
+              exit 1
+            fi
+          done
+          export GNUPGHOME
+          GNUPGHOME=$(mktemp -d)
+          trap 'gpgconf --kill gpg-agent; rm -r "$GNUPGHOME"' EXIT
+          printf '%s' "$APT_SIGNING_KEY" | gpg --batch --import
+          unset APT_SIGNING_KEY
+          scripts/publish-apt site "$APT_SIGNING_FINGERPRINT" "${packages[@]}"
+      - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
+        with:
+          path: site
+
+  deploy:
+    needs: sign
+    runs-on: ubuntu-26.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    steps:
+      - id: publish
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4

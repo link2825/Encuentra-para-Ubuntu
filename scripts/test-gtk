@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+printf '%s\n' '========== INICIO DEL RESULTADO =========='
+trap 'printf "%s\n" "========== FIN DEL RESULTADO =========="' EXIT
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -r "$work"; printf "%s\n" "========== FIN DEL RESULTADO =========="' EXIT
+export XDG_DATA_HOME="$work/data" XDG_STATE_HOME="$work/state"
+export XDG_RUNTIME_DIR="$work/run" GSETTINGS_BACKEND=memory GTK_A11Y=none GSK_RENDERER=cairo
+mkdir -m 700 "$XDG_RUNTIME_DIR"
+export PYTHONPATH="$PWD/packaging/usr/lib/encuentra"
+dbus-run-session -- xvfb-run -a /usr/bin/python3 -B tests/smoke-gtk.py

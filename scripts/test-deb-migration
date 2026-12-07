@@ -1,0 +1,50 @@
+#!/bin/sh
+set -eu
+printf '%s\n' '========== INICIO DEL RESULTADO =========='
+trap 'printf "%s\n" "========== FIN DEL RESULTADO =========="' EXIT
+if [ "$#" -ne 2 ]; then
+    printf '%s\n' 'Uso: test-deb-migration PAQUETE_TEST4 PAQUETE_TEST1' >&2
+    exit 2
+fi
+test "$(dpkg-deb -f "$1" Version)" = '0.8.11~test4'
+test "$(dpkg-deb -f "$2" Version)" = '0.8.12~test1'
+work=$(mktemp -d)
+trap 'rm -r "$work"; printf "%s\n" "========== FIN DEL RESULTADO =========="' EXIT
+root="$work/root"
+mkdir -p "$root/var/lib/dpkg/info" "$root/etc" "$root/home/test/.local/share/busca-ai"
+printf 'root:x:0:0:root:/root:/bin/sh\n' > "$root/etc/passwd"
+printf 'root:x:0:\n' > "$root/etc/group"
+dpkg-query -s python3 python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 apt python3-apt \
+    pkexec libnotify-bin systemd init-system-helpers > "$root/var/lib/dpkg/status"
+data="$root/home/test/.local/share/busca-ai"
+printf '{"roots":[],"sentinela":"Encuentra"}\n' > "$data/config.json"
+/usr/bin/python3 - "$data/files.db" <<'PY'
+import sqlite3
+import sys
+with sqlite3.connect(sys.argv[1]) as database:
+    database.execute('CREATE TABLE fixture (name TEXT)')
+    database.execute("INSERT INTO fixture VALUES ('Encuentra')")
+PY
+sha256sum "$data/config.json" "$data/files.db" > "$work/original"
+isolated_dpkg() {
+    fakeroot dpkg --root="$root" --log="$work/dpkg.log" --force-script-chrootless "$@"
+}
+installed() {
+    dpkg-query --admindir="$root/var/lib/dpkg" -W -f='${db:Status-Status} ${Version}\n' encuentra
+}
+isolated_dpkg --install "$2"
+test "$(installed)" = 'installed 0.8.12~test1'
+test -f "$root/run/encuentra-updates/application.lock"
+isolated_dpkg --purge encuentra
+test ! -e "$root/usr/lib/encuentra/encuentra-update"
+isolated_dpkg --install "$1"
+test "$(installed)" = 'installed 0.8.11~test4'
+isolated_dpkg --install "$2"
+test "$(installed)" = 'installed 0.8.12~test1'
+test "$(find "$root/usr/share/applications" -name '*.desktop' | wc -l)" -eq 1
+sha256sum -c "$work/original"
+isolated_dpkg --install "$1"
+test "$(installed)" = 'installed 0.8.11~test4'
+test ! -e "$root/usr/lib/encuentra/encuentra-update"
+sha256sum -c "$work/original"
+printf '%s\n' 'Instalación limpia, actualización TEST4, lanzador único, purga y reversión verificadas.'

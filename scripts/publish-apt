@@ -1,0 +1,78 @@
+#!/bin/bash
+set -euo pipefail
+printf '%s\n' '========== INICIO DEL RESULTADO =========='
+trap 'printf "%s\n" "========== FIN DEL RESULTADO =========="' EXIT
+
+if (( $# < 3 )); then
+    printf '%s\n' 'Uso: publish-apt DIRECTORIO_NUEVO HUELLA_GPG PAQUETE.deb [...]' >&2
+    exit 2
+fi
+output=$1
+fingerprint=${2^^}
+shift 2
+[[ $fingerprint =~ ^([0-9A-F]{40}|[0-9A-F]{64})$ ]]
+# Stage locally and expose a complete archive only after verifying both signatures.
+parent=$(dirname "$output")
+mkdir -p "$parent"
+test ! -e "$output"
+stage=$(mktemp -d "$parent/.encuentra-apt.XXXXXX")
+trap 'rm -r "$stage"; printf "%s\n" "========== FIN DEL RESULTADO =========="' EXIT
+stable_pattern='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$'
+testing_pattern='^[0-9]+\.[0-9]+\.[0-9]+[~-](test|alpha|beta|rc)[0-9]+$'
+mkdir -p "$stage/pool/"{stable,testing}
+declare -A versions=()
+for package in "$@"; do
+    test "$(dpkg-deb -f "$package" Package)" = encuentra
+    test "$(dpkg-deb -f "$package" Architecture)" = all
+    version=$(dpkg-deb -f "$package" Version)
+    if [[ $version =~ $stable_pattern ]]; then
+        channel=stable
+    elif [[ $version =~ $testing_pattern ]]; then
+        channel=testing
+    else
+        printf 'Versión no admitida: %s\n' "$version" >&2
+        exit 2
+    fi
+    canonical="encuentra_${version//\~/-}_all.deb"
+    if [[ ${versions[$canonical]+present} ]]; then
+        printf 'Paquete duplicado: %s\n' "$canonical" >&2
+        exit 2
+    fi
+    versions[$canonical]=1
+    install -m 644 "$package" "$stage/pool/$channel/$canonical"
+done
+(
+    cd "$stage"
+    touch .nojekyll
+    gpg --batch --export "$fingerprint" > encuentra-archive-keyring.gpg
+    test -s encuentra-archive-keyring.gpg
+    for channel in stable testing; do
+        release="dists/$channel"
+        index="$release/main/binary-all"
+        mkdir -p "$index"
+        "${APT_FTPARCHIVE:-apt-ftparchive}" packages "pool/$channel" > "$index/Packages"
+        gzip -n -c "$index/Packages" > "$index/Packages.gz"
+        valid_until=$(date -Ru -d '+7 days')
+        {
+            printf 'Valid-Until: %s\n' "$valid_until"
+            "${APT_FTPARCHIVE:-apt-ftparchive}" \
+                -o APT::FTPArchive::Release::Origin=Encuentra \
+                -o APT::FTPArchive::Release::Label=Encuentra \
+                -o "APT::FTPArchive::Release::Suite=$channel" \
+                -o "APT::FTPArchive::Release::Codename=$channel" \
+                -o APT::FTPArchive::Release::Architectures=all \
+                -o APT::FTPArchive::Release::Components=main release "$release"
+        } > "$release/Release.pending"
+        mv "$release/Release.pending" "$release/Release"
+        gpg --batch --local-user "$fingerprint" --digest-algo SHA256 \
+            --clearsign --output "$release/InRelease" "$release/Release"
+        gpg --batch --local-user "$fingerprint" --digest-algo SHA256 \
+            --detach-sign --output "$release/Release.gpg" "$release/Release"
+        gpgv --keyring "$PWD/encuentra-archive-keyring.gpg" "$release/InRelease"
+        gpgv --keyring "$PWD/encuentra-archive-keyring.gpg" "$release/Release.gpg" "$release/Release"
+    done
+    find pool -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+    sha256sum --check SHA256SUMS
+)
+mv -T "$stage" "$output"
+trap 'printf "%s\n" "========== FIN DEL RESULTADO =========="' EXIT
