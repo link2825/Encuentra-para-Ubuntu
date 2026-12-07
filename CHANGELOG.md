@@ -1,5 +1,11 @@
 # Historial de versiones
 
+## 0.8.12~test1
+
+- Recuperación de la interfaz aprobada de 0.8.11~test4.
+- Actualizaciones con APT firmado, temporizador dedicado, preferencias GTK y notificaciones de GNOME.
+- Migración del paquete anterior y flujo de publicación por canales con retención de versiones.
+
 ## 0.8.10-2 — estable
 
 - Interfaz GTK 4/libadwaita y búsqueda de aplicaciones, carpetas y archivos.

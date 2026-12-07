@@ -4,6 +4,8 @@
 
 **Versión estable: 0.8.10-2** · Ubuntu 26.04 · GTK 4 y libadwaita
 
+**Prueba local 0.8.12~test1** · [Actualizaciones para Ubuntu 26.04](docs/ACTUALIZACIONES.md) · [Resultados de pruebas](docs/PRUEBAS-ACTUALIZACIONES.md)
+
 Encuentra es un buscador de archivos, carpetas y aplicaciones para Ubuntu. Utiliza un índice SQLite local y permite incluir carpetas del equipo y ubicaciones de red SMB/GVfs.
 
 ## Capturas
