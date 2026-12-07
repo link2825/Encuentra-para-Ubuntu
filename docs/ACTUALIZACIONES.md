@@ -33,6 +33,10 @@ Usa una VM o equipo de pruebas con Ubuntu 26.04. Cierra Encuentra y espera a que
 
 Para validar la migración automática en Link28, conserva TEST1 y usa el procedimiento de laboratorio de abajo. El paquete no incluye una fuente activa ni una clave de producción. Configuración muestra «Repositorio de actualizaciones sin configurar» hasta que el administrador aprovisione una fuente firmada. El paquete reemplaza la instalación histórica `busca-ai` mediante `Conflicts` y `Replaces` para evitar los dos lanzadores. Se mantiene la identidad de escritorio `local.encuentra.Gtk4` y los scripts de paquete no trabajan sobre `~/.local/share/busca-ai/`. [Política de relaciones entre paquetes de Debian](https://www.debian.org/doc/debian-policy/ch-relationships.html).
 
+## Activar actualizaciones desde GitHub
+
+El origen de producción es `https://link2825.github.io/Encuentra-para-Ubuntu/` y usa el canal `stable`. Se configura una sola vez siguiendo las instrucciones de activación y comprobando la huella pública que acompaña al [Release de Encuentra](https://github.com/link2825/Encuentra-para-Ubuntu/releases/latest).
+
 ## Activación autorizada de una fuente firmada
 
 1. Verifica el repositorio y la huella de su clave dedicada por un canal de confianza independiente. Guarda el anillo público binario en `/usr/share/keyrings/encuentra-archive-keyring.gpg` con propietario `root:root` y modo `0644`.

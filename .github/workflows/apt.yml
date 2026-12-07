@@ -1,5 +1,7 @@
 name: Encuentra APT
 on:
+  schedule:
+    - cron: '17 7 * * 1,4'
   workflow_dispatch:
     inputs:
       deploy:
@@ -20,6 +22,7 @@ concurrency:
 
 jobs:
   build:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
@@ -28,7 +31,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y apt-utils dpkg-dev gnupg python3-apt python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 desktop-file-utils xvfb xauth dbus gnome-settings-daemon
+          sudo apt-get install -y apt-utils dpkg-dev gnupg gpgv python3-apt python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 desktop-file-utils xvfb xauth dbus gnome-settings-daemon
       - name: Build and test
         run: |
           ./build-deb.sh dist/ci
@@ -42,22 +45,21 @@ jobs:
 
   sign:
     needs: build
-    if: github.ref == 'refs/heads/main' && inputs.deploy
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'schedule' ||
+      (needs.build.result == 'success' && inputs.deploy && inputs.include_stable)) }}
     runs-on: ubuntu-26.04
     environment: encuentra-apt-signing
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: encuentra-deb
-          path: dist
       - name: Install publishing dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y apt-utils gnupg
-      - name: Retrieve approved retained packages
+          sudo apt-get install -y apt-utils gnupg gpgv
+      - name: Retrieve the approved Release assets
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -73,30 +75,24 @@ jobs:
         env:
           APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
           APT_SIGNING_FINGERPRINT: ${{ vars.APT_SIGNING_FINGERPRINT }}
-          INCLUDE_STABLE: ${{ inputs.include_stable }}
         run: |
           shopt -s nullglob
-          packages=(dist/*.deb retained/*.deb)
-          (cd dist && sha256sum -c SHA256SUMS)
-          for deb in "${packages[@]}"; do
-            version=$(dpkg-deb -f "$deb" Version)
-            if [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$ && $INCLUDE_STABLE != true ]]; then
-              printf 'La publicación estable requiere autorización explícita.\n' >&2
-              exit 1
-            fi
-          done
+          packages=(retained/*.deb)
+          (( ${#packages[@]} > 0 ))
           export GNUPGHOME
           GNUPGHOME=$(mktemp -d)
           trap 'gpgconf --kill gpg-agent; rm -r "$GNUPGHOME"' EXIT
           printf '%s' "$APT_SIGNING_KEY" | gpg --batch --import
           unset APT_SIGNING_KEY
           scripts/publish-apt site "$APT_SIGNING_FINGERPRINT" "${packages[@]}"
+          install -m 644 apt/index.html site/index.html
       - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
         with:
           path: site
 
   deploy:
     needs: sign
+    if: ${{ !cancelled() && needs.sign.result == 'success' }}
     runs-on: ubuntu-26.04
     permissions:
       pages: write
