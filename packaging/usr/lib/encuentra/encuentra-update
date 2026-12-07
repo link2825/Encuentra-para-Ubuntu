@@ -1,0 +1,338 @@
+#!/usr/bin/python3 -I
+"""Administrative entry point for the dedicated Encuentra APT source."""
+
+import argparse
+import fcntl
+from functools import cmp_to_key
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import time
+
+import apt_pkg
+
+STATE = Path('/var/lib/encuentra-updates')
+CONFIG = Path('/etc/encuentra/updates.json')
+KEYRING = Path('/usr/share/keyrings/encuentra-archive-keyring.gpg')
+APP_LOCK = Path('/run/encuentra-updates/application.lock')
+GUI = b'/usr/lib/encuentra/gui_gtk4.py'
+HOURS = (6, 12, 24, 48, 168)
+DEFAULTS = {'automatic_check': True, 'automatic_install': True, 'hours': 24}
+
+
+class UpdateError(Exception):
+    pass
+
+
+def read_json(path):
+    try:
+        return json.loads(path.read_text())
+    except FileNotFoundError:
+        return {}
+
+
+def save_json(path, value):
+    with tempfile.NamedTemporaryFile(mode='w', dir=path.parent, delete=False) as handle:
+        temporary = Path(handle.name)
+        try:
+            json.dump(value, handle)
+            handle.flush()
+            os.fchmod(handle.fileno(), 0o644)
+            os.fsync(handle.fileno())
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def run(*command, apt_config=None):
+    environment = {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL': 'C',
+                   'DEBIAN_FRONTEND': 'noninteractive', 'HOME': '/root'}
+    if apt_config is not None:
+        environment['APT_CONFIG'] = str(apt_config)
+    return subprocess.run(
+        command, capture_output=True, text=True, errors='replace',
+        env=environment,
+    )
+
+
+def apt_failure(result, stage):
+    output = result.stdout + result.stderr
+    print(output, file=sys.stderr)
+    if re.search(r'NO_PUBKEY|BADSIG|signatures?|not signed|sqv|Hash Sum mismatch', output, re.I):
+        return 'signature'
+    if re.search(r'Could not get lock|Unable to acquire.*lock|is another process using it', output, re.I):
+        return 'apt_busy'
+    if re.search(r'Could not resolve|Temporary failure resolving|Network is unreachable', output, re.I):
+        return 'offline'
+    return 'repository' if stage == 'repository' else 'installation_error'
+
+
+def allowed_version(version, channel):
+    stable = r'[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9]+)?'
+    testing = r'(?:~|-)(?:test|alpha|beta|rc)[0-9]+'
+    return bool(re.fullmatch(stable + (testing if channel == 'testing' else ''), version))
+
+
+def newer_version(versions, installed, channel):
+    eligible = [version for version in versions if allowed_version(version, channel)
+                and apt_pkg.version_compare(version, installed) > 0]
+    return max(eligible, key=cmp_to_key(apt_pkg.version_compare), default='')
+
+
+def apt_options(workdir, uri, channel, keyring):
+    os.chmod(workdir, 0o755)
+    (workdir / 'lists').mkdir()
+    (workdir / 'archives').mkdir()
+    empty = workdir / 'empty'
+    empty.mkdir()
+    sources = workdir / 'encuentra.sources'
+    sources.write_text(f'Types: deb\nURIs: {uri}\nSuites: {channel}\n'
+                       f'Components: main\nSigned-By: {keyring}\n')
+    options = {
+        'Dir::Etc::sourcelist': sources,
+        'Dir::Etc::sourceparts': empty,
+        'Dir::Etc::preferences': '/dev/null',
+        'Dir::Etc::preferencesparts': empty,
+        'Dir::State::lists': workdir / 'lists',
+        'Dir::Cache::archives': workdir / 'archives',
+        'Dir::Cache::pkgcache': '',
+        'Dir::Cache::srcpkgcache': '',
+        'Acquire::Languages': 'none',
+        'Acquire::Retries': '0',
+        'Acquire::http::Timeout': '20',
+        'Acquire::https::Timeout': '20',
+        'Acquire::AllowInsecureRepositories': 'false',
+        'Acquire::AllowDowngradeToInsecureRepositories': 'false',
+        'Acquire::AllowWeakRepositories': 'false',
+        'Acquire::Check-Date': 'true',
+        'Acquire::Check-Valid-Until': 'true',
+        'Acquire::Max-ValidTime': '604800',
+        'Acquire::https::Verify-Peer': 'true',
+        'Acquire::https::Verify-Host': 'true',
+        'APT::Get::AllowUnauthenticated': 'false',
+        'APT::Get::Allow-Downgrades': 'false',
+        'APT::Get::Allow-Change-Held-Packages': 'false',
+        'APT::Update::Error-Mode': 'any',
+        'DPkg::Lock::Timeout': '0',
+    }
+    config = workdir / 'apt.conf'
+    options.update({'Dir::Etc::parts': empty, 'Dir::Etc::main': '/dev/null'})
+    config.write_text(''.join(f'{key} "{value}";\n' for key, value in options.items()))
+    return config
+
+
+def available_version(options, installed, channel):
+    result = run('/usr/bin/apt-get', 'update', apt_config=options)
+    if result.returncode:
+        raise UpdateError(apt_failure(result, 'repository'))
+    # Read package names and versions from the authenticated archive alone.
+    cache = ('/usr/bin/apt-cache', '-o', 'Dir::State::status=/dev/null')
+    names = run(*cache, 'pkgnames', apt_config=options)
+    if names.returncode or set(names.stdout.splitlines()) - {'encuentra'}:
+        raise UpdateError('repository')
+    if 'encuentra' not in names.stdout.splitlines():
+        return ''
+    records = run(*cache, 'show', 'encuentra', apt_config=options)
+    if records.returncode:
+        raise UpdateError('repository')
+    versions = re.findall(r'^Version: (\S+)$', records.stdout, re.M)
+    return newer_version(versions, installed, channel)
+
+
+def installed_version():
+    result = run('/usr/bin/dpkg-query', '-W', '-f=${db:Status-Status} ${Version}', 'encuentra')
+    match = re.fullmatch(r'installed (\S+)', result.stdout)
+    if result.returncode or not match:
+        raise UpdateError('installation_error')
+    return match[1]
+
+
+def older_instance_running():
+    """TEST4 processes started before the package upgrade lack the application lock."""
+    for cmdline in Path('/proc').glob('[0-9]*/cmdline'):
+        try:
+            arguments = cmdline.read_bytes().split(b'\0')
+        except OSError:
+            continue
+        if len(arguments) > 1 and arguments[1] == GUI:
+            return True
+    return False
+
+
+def upgrade(options, candidate, record):
+    selection = f'encuentra={candidate}'
+    install = ('/usr/bin/apt-get', '--only-upgrade', '--no-remove',
+               '--no-install-recommends', 'install', selection)
+    audit = run('/usr/bin/dpkg', '--audit')
+    if audit.returncode or audit.stdout.strip():
+        raise UpdateError('installation_error')
+    plan = run(*install, '--simulate', apt_config=options)
+    if plan.returncode:
+        raise UpdateError(apt_failure(plan, 'install'))
+    operations = re.findall(r'^(Inst|Conf|Remv|Purg) (\S+)', plan.stdout, re.M)
+    if operations != [('Inst', 'encuentra'), ('Conf', 'encuentra')]:
+        raise UpdateError('installation_error')
+    record('downloading')
+    result = run(*install, '--assume-yes', '--download-only', apt_config=options)
+    if result.returncode:
+        raise UpdateError(apt_failure(result, 'install'))
+    record('installing')
+    result = run(*install, '--assume-yes', '--no-download', apt_config=options)
+    if result.returncode:
+        raise UpdateError(apt_failure(result, 'install'))
+    if installed_version() != candidate:
+        raise UpdateError('installation_error')
+
+
+def app_is_idle(lock):
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    if older_instance_running():
+        fcntl.flock(lock, fcntl.LOCK_UN)
+        return False
+    return True
+
+
+def is_due(now, last, hours):
+    return now < last or now - last >= hours * 3600
+
+
+def update(args, policy, state):
+    def record(status):
+        state['status'] = status
+        save_json(STATE / 'status.json', state)
+
+    try:
+        config = read_json(CONFIG)
+    except (OSError, ValueError):
+        config = {}
+    if not isinstance(config, dict):
+        config = {}
+    channel = config.get('channel', 'stable')
+    uri = config.get('uri', '')
+    state.update(channel=channel, configured=False)
+    if (channel not in ('stable', 'testing')
+            or not isinstance(uri, str)
+            or not re.fullmatch(r'https://[A-Za-z0-9.-]+(?::[0-9]+)?(?:/[A-Za-z0-9._/-]*)?', uri)
+            or not KEYRING.is_file()):
+        state.update(available='', pending='', pending_manual=False)
+        record('unconfigured')
+        return
+    state['configured'] = True
+    now = int(time.time())
+    manual = args.command == 'check'
+    request = args.command == 'request'
+    automatic = policy['automatic_check'] and policy['automatic_install']
+    pending = state.get('pending') if state.get('pending_manual') or automatic else ''
+    due = policy['automatic_check'] and is_due(now, state.get('checked', 0), policy['hours'])
+
+    if not manual and not request and not due and not pending:
+        if not policy['automatic_check'] and state.get('status') != 'disabled':
+            state['pending'] = ''
+            record('disabled')
+        return
+
+    with APP_LOCK.open() as app_lock:
+        if not (manual or request or due):
+            if not app_is_idle(app_lock):
+                return
+            fcntl.flock(app_lock, fcntl.LOCK_UN)
+
+        try:
+            installed = installed_version()
+            state.update(installed=installed, available='', checked=now)
+            record('checking')
+            with tempfile.TemporaryDirectory(dir=STATE, prefix='apt-') as path:
+                options = apt_options(Path(path), uri, channel, KEYRING)
+                candidate = available_version(options, installed, channel)
+                state['available'] = candidate
+                if request and candidate != args.version:
+                    state['pending'] = ''
+                    record('available' if candidate else 'current')
+                    raise UpdateError('changed')
+                if not candidate:
+                    state.update(pending='', pending_manual=False)
+                    record('current')
+                    return
+                pending_manual = request or bool(
+                    state.get('pending_manual') and pending == candidate)
+                state.update(pending=candidate if pending_manual or automatic else '',
+                             pending_manual=pending_manual)
+                can_install = (not manual and not request and state['pending']
+                               and app_is_idle(app_lock))
+                if not can_install:
+                    record('deferred' if state['pending'] else 'available')
+                    return
+                upgrade(options, candidate, record)
+                state.update(installed=candidate, available='', pending='',
+                             pending_manual=False, updated=int(time.time()))
+                record('complete')
+        except OSError as error:
+            print(error, file=sys.stderr)
+            state.update(pending='', pending_manual=False)
+            record('installation_error')
+        except UpdateError as error:
+            code = str(error)
+            if code == 'changed':
+                raise
+            # A lock collision can be retried, as long as the selected version
+            # is still authenticated at the time of the next attempt.
+            if code != 'apt_busy':
+                state.update(pending='', pending_manual=False)
+            record(code)
+
+
+def main():
+    if os.getuid() != 0:
+        return 1
+    parser = argparse.ArgumentParser()
+    commands = parser.add_subparsers(dest='command', required=True)
+    for action in ('tick', 'check'):
+        commands.add_parser(action)
+    request = commands.add_parser('request')
+    request.add_argument('version')
+    policy_cmd = commands.add_parser('policy')
+    policy_cmd.add_argument('automatic_check', choices=('on', 'off'))
+    policy_cmd.add_argument('automatic_install', choices=('on', 'off'))
+    policy_cmd.add_argument('hours', type=int, choices=HOURS)
+    args = parser.parse_args()
+    STATE.mkdir(mode=0o755, exist_ok=True)
+    apt_pkg.init_system()
+    with (STATE / 'worker.lock').open('a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return 75
+        policy_path = STATE / 'policy.json'
+        policy = DEFAULTS | read_json(policy_path)
+        state = read_json(STATE / 'status.json')
+        if args.command == 'policy':
+            policy = {'automatic_check': args.automatic_check == 'on',
+                      'automatic_install': args.automatic_install == 'on',
+                      'hours': args.hours}
+            save_json(policy_path, policy)
+            if not (policy['automatic_check'] and policy['automatic_install']) and not state.get('pending_manual'):
+                state['pending'] = ''
+                if state.get('status') == 'deferred':
+                    state['status'] = 'available'
+            if not policy['automatic_check'] and state.get('configured') and not state.get('pending'):
+                state['status'] = 'disabled'
+            elif policy['automatic_check'] and state.get('status') == 'disabled':
+                state['status'] = 'available' if state.get('available') else 'current'
+            save_json(STATE / 'status.json', state)
+        else:
+            try:
+                update(args, policy, state)
+            except UpdateError:
+                return 2
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

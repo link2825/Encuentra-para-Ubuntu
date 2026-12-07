@@ -17,8 +17,9 @@ gi.require_version('Gtk', '4.0')
 gi.require_version('Adw', '1')
 from gi.repository import Gtk, Adw, Gio, GLib, Gdk, Pango
 import engine
+from update_client import APP_LOCK, UpdatesGroup
 
-VERSION = '0.8.11~test4'
+VERSION = '0.8.12~test1'
 CSS = '''
 window.encuentra {background:#211d29;}
 .search {
@@ -710,10 +711,7 @@ class Encuentra(Adw.Application):
         shortcuts.add(Adw.ActionRow(title='Esc', subtitle='Ocultar Encuentra'))
         shortcuts.add(Adw.ActionRow(title='Intro', subtitle='Abrir el primer resultado'))
         shortcuts.add(Adw.ActionRow(title='Ctrl + L', subtitle='Enfocar la barra de búsqueda'))
-        version_group = Adw.PreferencesGroup()
-        version_row = Adw.ActionRow(title='Encuentra', subtitle='Versión 0.8.11 prueba 1')
-        version_group.add(version_row)
-        page.add(version_group)
+        page.add(UpdatesGroup(VERSION, self.quit))
         dialog.present()
 
     def on_preferences_closed(self, dialog):
@@ -922,10 +920,27 @@ def write_progress(done, total, path, folder, files):
     tmp.write_text(json.dumps({'done': done, 'total': total, 'path': path, 'folder': folder, 'files': files}))
     tmp.replace(target)
 
-if __name__ == '__main__':
-    if '--index' in sys.argv:
-        if not engine.scan(force="--force" in sys.argv, progress=write_progress):
-            sys.exit(2)
-    else:
+def main():
+    # The GUI and every index worker hold a shared lock for their lifetime.
+    try:
+        lock = APP_LOCK.open()
+    except OSError as error:
+        print(f'Encuentra: no se pudo abrir el bloqueo de actualización: {error}', file=sys.stderr)
+        return 1
+    with lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print('Encuentra se está actualizando. Vuelve a abrirlo al terminar.', file=sys.stderr)
+            return 75
+        if '--index' in sys.argv:
+            return 0 if engine.scan(force="--force" in sys.argv, progress=write_progress) else 2
         app = Encuentra()
-        sys.exit(app.run(sys.argv))
+        try:
+            return app.run(sys.argv)
+        finally:
+            app.pool.shutdown(wait=True)
+
+
+if __name__ == '__main__':
+    sys.exit(main())
