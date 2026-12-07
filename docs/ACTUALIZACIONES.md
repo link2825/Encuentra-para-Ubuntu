@@ -45,7 +45,8 @@ Con Encuentra instalado, configura una vez el origen estable. El comando comprue
   trap 'rm -r "$trabajo"; printf "%s\n" "========== FIN DEL RESULTADO =========="' EXIT
   origen=https://link2825.github.io/Encuentra-para-Ubuntu
   curl -fsS "$origen/encuentra-archive-keyring.gpg" -o "$trabajo/encuentra.gpg"
-  huella=$(gpg --batch --show-keys --with-colons "$trabajo/encuentra.gpg" | awk -F: '$1=="fpr" && !vista {print $10; vista=1}')
+  huella=$(gpg --batch --show-keys --with-colons "$trabajo/encuentra.gpg" |
+    awk -F: '$1=="pub" {primaria=1; next} $1=="fpr" && primaria {print $10; primaria=0}')
   test "$huella" = 9F737F1658DC70B6C483BBFAF3BDB122DBFA41EC
   curl -fsS "$origen/dists/stable/InRelease" -o "$trabajo/InRelease"
   gpgv --keyring "$trabajo/encuentra.gpg" "$trabajo/InRelease"
