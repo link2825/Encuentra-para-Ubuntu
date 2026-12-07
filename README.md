@@ -2,9 +2,9 @@
 
 ![Encuentra: búsqueda de aplicaciones y archivos](docs/capturas/01-encuentra.png)
 
-**Última versión publicada: 0.8.10-2** · Ubuntu 26.04 · GTK 4 y libadwaita
+**Última versión publicada: 0.8.12** · Ubuntu 26.04 · GTK 4 y libadwaita
 
-**0.8.12 estable preparada para publicación** · Paquete Debian `0.8.12-1` · [Actualizaciones para Ubuntu 26.04](docs/ACTUALIZACIONES.md) · [Resultados de pruebas](docs/PRUEBAS-ACTUALIZACIONES.md)
+[Paquete Debian `0.8.12-1`](https://github.com/link2825/Encuentra-para-Ubuntu/releases/tag/v0.8.12) · [Actualizaciones para Ubuntu 26.04](docs/ACTUALIZACIONES.md) · [Resultados de pruebas](docs/PRUEBAS-ACTUALIZACIONES.md)
 
 Encuentra es un buscador de archivos, carpetas y aplicaciones para Ubuntu. Utiliza un índice SQLite local y permite incluir carpetas del equipo y ubicaciones de red SMB/GVfs.
 
@@ -18,10 +18,16 @@ Encuentra es un buscador de archivos, carpetas y aplicaciones para Ubuntu. Utili
 
 ## Instalación
 
-Descarga `dist/encuentra_0.8.10-2_all.deb` y ejecuta:
+Para una instalación nueva, descarga el DEB y `SHA256SUMS` del [Release 0.8.12](https://github.com/link2825/Encuentra-para-Ubuntu/releases/tag/v0.8.12). Desde el directorio de descarga, verifica la suma e instala el paquete.
 
 ```bash
-sudo apt install ./encuentra_0.8.10-2_all.deb
+(
+  set -e
+  printf '%s\n' '========== INICIO DEL RESULTADO =========='
+  trap 'printf "%s\n" "========== FIN DEL RESULTADO =========="' EXIT
+  sha256sum --check SHA256SUMS
+  sudo apt install ./encuentra_0.8.12-1_all.deb
+)
 ```
 
 ## Uso
