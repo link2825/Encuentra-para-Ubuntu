@@ -1,0 +1,12 @@
+[Unit]
+Description=Evaluate the Encuentra update schedule
+ConditionPathExists=/etc/encuentra/updates.json
+ConditionPathExists=/usr/share/keyrings/encuentra-archive-keyring.gpg
+
+[Timer]
+OnCalendar=*-*-* *:*:00
+AccuracySec=10s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

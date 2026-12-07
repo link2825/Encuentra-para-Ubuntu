@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Notificaciones de Encuentra
+Exec=/usr/bin/python3 /usr/lib/encuentra/update_client.py
+OnlyShowIn=GNOME;
+NoDisplay=true
+Terminal=false

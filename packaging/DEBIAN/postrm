@@ -1,0 +1,17 @@
+#!/bin/sh
+set -eu
+
+case "$1" in
+    remove|purge)
+        if [ -z "${DPKG_ROOT:-}" ] && [ -d /run/systemd/system ]; then
+            systemctl daemon-reload
+        fi
+        ;;
+esac
+if [ "$1" = purge ]; then
+    state="${DPKG_ROOT:-}/var/lib/encuentra-updates"
+    rm -f "$state/status.json" "$state/policy.json" "$state/worker.lock"
+    rmdir "$state" 2>/dev/null || :
+    # Remove enablement state belonging to this timer if the administrator enabled it.
+    deb-systemd-helper purge encuentra-update.timer >/dev/null
+fi

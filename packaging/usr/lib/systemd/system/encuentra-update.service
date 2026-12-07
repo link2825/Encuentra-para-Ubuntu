@@ -1,0 +1,10 @@
+[Unit]
+Description=Encuentra update check
+ConditionPathExists=/etc/encuentra/updates.json
+ConditionPathExists=/usr/share/keyrings/encuentra-archive-keyring.gpg
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/encuentra/encuentra-update tick
+SuccessExitStatus=75
+TimeoutStartSec=infinity

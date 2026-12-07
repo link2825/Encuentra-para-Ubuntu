@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+
+if [ "$1" = configure ]; then
+    if [ -n "${DPKG_ROOT:-}" ]; then
+        systemd-tmpfiles --root="$DPKG_ROOT" --create "$DPKG_ROOT"/usr/lib/tmpfiles.d/encuentra-updates.conf
+    else
+        systemd-tmpfiles --create /usr/lib/tmpfiles.d/encuentra-updates.conf
+        if [ -d /run/systemd/system ]; then
+            systemctl daemon-reload
+        fi
+    fi
+fi
