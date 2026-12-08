@@ -1,24 +1,31 @@
 # Encuentra para Ubuntu
 
-![Encuentra: búsqueda de aplicaciones y archivos](docs/capturas/01-encuentra.png)
+**Español** · [English](README.en.md)
 
-**Última versión publicada: 0.8.12** · Ubuntu 26.04 · GTK 4 y libadwaita
+Encuentra es un buscador de escritorio para Ubuntu. Desde una sola barra puedes abrir aplicaciones instaladas y localizar **archivos y carpetas** en el equipo, en un **NAS por SMB/GVfs** o en ubicaciones ya montadas con **rclone**. El índice SQLite guarda nombres, rutas y fechas de modificación.
 
-[Paquete Debian `0.8.12-1`](https://github.com/link2825/Encuentra-para-Ubuntu/releases/tag/v0.8.12) · [Actualizaciones para Ubuntu 26.04](docs/ACTUALIZACIONES.md) · [Resultados de pruebas](docs/PRUEBAS-ACTUALIZACIONES.md)
+**Versión estable 0.8.13-1** · Ubuntu 26.04 · GTK 4 y libadwaita
 
-Encuentra es un buscador de archivos, carpetas y aplicaciones para Ubuntu. Utiliza un índice SQLite local y permite incluir carpetas del equipo y ubicaciones de red SMB/GVfs.
+[Descargar DEB](https://github.com/link2825/Encuentra-para-Ubuntu/releases/download/v0.8.13/encuentra_0.8.13-1_all.deb) · [SHA-256](https://github.com/link2825/Encuentra-para-Ubuntu/releases/download/v0.8.13/SHA256SUMS) · [Notas de lanzamiento](https://github.com/link2825/Encuentra-para-Ubuntu/releases/tag/v0.8.13) · [Repositorio APT firmado](https://link2825.github.io/Encuentra-para-Ubuntu/)
 
-## Capturas
+[![Descargas del DEB 0.8.13-1 en GitHub Releases](https://img.shields.io/github/downloads/link2825/Encuentra-para-Ubuntu/v0.8.13/encuentra_0.8.13-1_all.deb?label=descargas%20del%20DEB)](https://github.com/link2825/Encuentra-para-Ubuntu/releases/tag/v0.8.13)
 
-| Búsqueda de archivos y carpetas | Búsqueda de documentos |
+![Barra de búsqueda de Encuentra para Ubuntu](docs/capturas/01-encuentra.png)
+
+## Qué puedes buscar
+
+| Fuente | Cómo usarla |
 | --- | --- |
-| ![Búsqueda por nombre](docs/capturas/02-encuentra.png) | ![Resultados de documentos](docs/capturas/03-encuentra.png) |
+| Archivos y carpetas locales | Añade las ubicaciones que quieras indexar desde Configuración. |
+| Aplicaciones instaladas | Escribe el nombre para encontrar y abrir una aplicación. |
+| NAS y carpetas SMB | Conecta el recurso SMB con tu sesión de Ubuntu y añádelo a Configuración. |
+| Montajes rclone | Añade el punto de montaje como carpeta indexada y mantenlo disponible al indexar o abrir archivos. |
 
-![Encuentra en el lanzador de aplicaciones de GNOME](docs/capturas/04-encuentra.png)
+Abre Encuentra desde el menú de aplicaciones o asigna un atajo en Configuración. Usa **Actualizar índice** después de añadir una ubicación. [Manual de uso](docs/MANUAL.md)
 
-## Instalación
+## Instalar y actualizar
 
-Para una instalación nueva, descarga el DEB y `SHA256SUMS` del [Release 0.8.12](https://github.com/link2825/Encuentra-para-Ubuntu/releases/tag/v0.8.12). Desde el directorio de descarga, verifica la suma e instala el paquete.
+Descarga el DEB y `SHA256SUMS` en la misma carpeta y ejecuta:
 
 ```bash
 (
@@ -26,42 +33,32 @@ Para una instalación nueva, descarga el DEB y `SHA256SUMS` del [Release 0.8.12]
   printf '%s\n' '========== INICIO DEL RESULTADO =========='
   trap 'printf "%s\n" "========== FIN DEL RESULTADO =========="' EXIT
   sha256sum --check SHA256SUMS
-  sudo apt install ./encuentra_0.8.12-1_all.deb
+  sudo apt install ./encuentra_0.8.13-1_all.deb
 )
 ```
 
-## Próxima versión estable
+La guía de autenticidad explica cómo comprobar el paquete contra el índice firmado. Una vez configurado el [origen estable](docs/ACTUALIZACIONES.md#activar-actualizaciones-desde-github), puedes consultar novedades en Configuración e instalar manualmente o dejar que systemd haga la instalación cuando esté habilitada. El intervalo normal de comprobación es de 24 horas. [Verificación de autenticidad](docs/VERIFICACION-0.8.13.md)
 
-Encuentra 0.8.13-1 incorpora consulta de actualizaciones sin contraseña, novedades autenticadas y opciones de instalación manual y automática. Consulta el [historial de cambios](CHANGELOG.md) y las [pruebas y recuperación](docs/PRUEBAS-ACTUALIZACIONES.md).
+## Capturas de pantalla
+
+| Archivos y carpetas | Documentos |
+| --- | --- |
+| ![Resultados de una búsqueda por nombre](docs/capturas/02-encuentra.png) | ![Búsqueda de documentos con vista de resultados](docs/capturas/03-encuentra.png) |
+
+![Encuentra en el menú de aplicaciones de GNOME](docs/capturas/04-encuentra.png)
 
 ## Evolución del rendimiento
 
-![Medianas de CPU, memoria RSS y memoria PSS con Configuración visible](docs/rendimiento-0.8.13.svg)
+![CPU, memoria RSS y memoria PSS con Configuración visible](docs/rendimiento-0.8.13.svg)
 
-Las tres versiones se midieron con la misma sesión gráfica virtual en Link28, Configuración visible y una configuración de prueba sin carpetas indexadas. Cada métrica usa su propia escala con origen en cero. Consulta el [protocolo y las mediciones preliminares](docs/RENDIMIENTO.md) y el [CSV de la comparación](docs/rendimiento-0.8.13.csv).
+Con **Configuración visible** y bajo condiciones equivalentes en Link28, la mediana de CPU bajó del **99,91 % al 0,08 % de un núcleo** entre 0.8.12-1 y 0.8.13-1. Las tres versiones se midieron en la misma sesión gráfica virtual, con tres muestras por versión y un perfil de prueba sin ubicaciones indexadas. La memoria se mantuvo en un rango similar. [Protocolo y mediciones preliminares](docs/RENDIMIENTO.md) · [Datos CSV](docs/rendimiento-0.8.13.csv)
 
-## Uso
+## Problema conocido y recuperación
 
-- Abre Encuentra desde el menú de aplicaciones o mediante el atajo configurado.
-- Escribe para buscar archivos, carpetas y aplicaciones.
-- Abre Configuración para añadir o quitar carpetas y unidades indexadas.
-- Utiliza **Actualizar índice** para revisar los elementos de las ubicaciones configuradas.
-- En Atajos de teclado, haz clic en el campo, pulsa una combinación y selecciona **Guardar**.
+Cuando falta espacio para descargar una actualización, Encuentra puede mostrar un mensaje genérico de descarga. APT detiene la operación y el diario del actualizador indica la causa. El ajuste del mensaje queda pendiente para una versión posterior.
 
-## Índice y configuración
+El índice y las preferencias se guardan en `~/.local/share/busca-ai/`. Conserva esa carpeta al actualizar o recuperar la aplicación. [Versiones anteriores](https://github.com/link2825/Encuentra-para-Ubuntu/releases) · [Recuperación](docs/ACTUALIZACIONES.md#recuperación-de-test1) · [Pruebas de 0.8.13-1](docs/PRUEBAS-ACTUALIZACIONES.md#0813-1-estable)
 
-Los datos del usuario se conservan en `~/.local/share/busca-ai/`. La base de datos es `files.db` y la configuración se guarda en `config.json`. No borres esos archivos para actualizar la aplicación.
+## Compilar
 
-## Estado de la versión
-
-Se verificó en Ubuntu que una unidad de pruebas tenía 3,222 elementos en disco y los mismos 3,222 elementos registrados en SQLite, sin faltantes ni registros obsoletos. La interfaz GTK 4, las búsquedas y el icono transparente se comprobaron visualmente. La detección de conflictos con atajos globales de GNOME no está garantizada para todas las extensiones.
-
-## Compilación del paquete
-
-El directorio `packaging/` contiene la estructura extraída del paquete Debian de esta versión. Para reconstruirlo:
-
-```bash
-./build-deb.sh
-```
-
-Consulta la [guía de uso](docs/GUIA.md) y el [procedimiento de recuperación](docs/ACTUALIZACIONES.md#recuperación-de-test1).
+Ejecuta `./build-deb.sh` para reconstruir el paquete. El código instalado y los metadatos Debian se encuentran en `packaging/`.
