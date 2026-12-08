@@ -1,5 +1,26 @@
 # Pruebas de actualizaciones de Encuentra
 
+## 0.8.13-1 estable
+
+La validación del 7 de diciembre de 2026 reutilizó Ubuntu 26.04.1 en una VM KVM con GNOME Shell 50.1 y un catálogo HTTPS firmado con clave efímera. Se verificó el mismo DEB de la entrega. Los escenarios de dpkg y de almacenamiento se ejecutaron en un disco diferencial de la VM.
+
+| Prueba | Resultado |
+| --- | --- |
+| TEST3 → 0.8.13-1 por instalación manual | Consulta previa sin privilegios, notas firmadas, denegación real de Polkit y, con la autorización limitada al usuario de la VM, instalación desde el cliente GTK con el temporizador desactivado. Residente estable confirmado y aviso entregado a GNOME. |
+| TEST3 → 0.8.13-1 por temporizador | Verificación de 411 398 bytes, estado `complete` y `manual=false`. El residente conservó el PID 3102 y escribió el recibo de la versión nueva. GNOME recibió el aviso. |
+| 0.8.12-1 → 0.8.13-1 por temporizador | La versión anterior aplazó mientras el residente tenía su bloqueo. El siguiente pulso descargó e instaló el paquete y confirmó un residente estable. GNOME recibió la notificación. |
+| Datos | SQLite y configuración conservaron SHA-256. SQLite superó `quick_check`. Las pruebas en raíces temporales confirmaron instalación limpia, purga y reversión desde ambas versiones. |
+| Seguridad | Pasaron 15 pruebas, entre ellas rechazo de firma inválida, metadatos modificados o expirados, DEB alterado, caída del repositorio, versiones inferiores y operaciones APT ajenas a Encuentra. La suite GTK verificó el diálogo y la coordinación con búsquedas activas. |
+| `postinst` con fallo controlado | El actualizador intentó configurar el paquete defectuoso y restauró el DEB 0.8.13-1 autenticado. Estado `recovered`, `dpkg --audit` sin hallazgos y SQLite íntegro. |
+| Volumen sin espacio suficiente | Un tmpfs de 256 KiB impidió descargar un DEB de 411 kB. APT documentó la falta de espacio y el actualizador conservó la versión instalada y los datos. La clasificación visible fue `download_error`, porque el texto de APT «You don't have enough free space» no coincide con la expresión de clasificación actual. |
+| Corte virtual durante `postinst` | La VM arrancó con el paquete de laboratorio a medio configurar. Se recuperó con el DEB 0.8.13-1 tras verificar el SHA-256. `dpkg --audit` quedó limpio y los datos conservaron sus hashes e integridad. La recuperación del corte fue manual. |
+| Estabilidad | 180 segundos con Configuración visible y 18 activaciones. Un solo residente sin reinicios, con configuración e índice intactos. |
+| SMB/GVfs | 0.8.13-1 montó un recurso Samba real de solo lectura e indexó y encontró los archivos local y remoto sobre una base independiente. |
+| Paquete reproducible | Dos compilaciones dieron el mismo DEB. Frente al DEB TEST3, solo difieren `VERSION` y los metadatos del control Debian. |
+
+El aviso de falta de espacio queda como hallazgo de diagnóstico. Se conservó el actualizador de TEST3 aprobado en Link28. La autorización administrativa se probó mediante denegación real y una regla limitada en la VM. El diálogo interactivo y el cambio de canal se reservan para la migración física de Link28. El canal estable público todavía ofrecía 0.8.10-2 y 0.8.12-1. [Migración de Link28](MIGRACION-0.8.13-1.md) · [Rendimiento](RENDIMIENTO.md).
+
+
 ## 0.8.13~test1, rediseño del actualizador
 
 El 7 de diciembre de 2026 se probó el paquete en Ubuntu 26.04.1, APT 3.2.1, systemd 259 y GNOME Shell 50.1/Wayland. La VM usó un archivo HTTPS firmado separado, con certificado restringido al laboratorio. Ofrecía un `0.8.13~test2` fabricado solo para el ejercicio en el canal `testing`.

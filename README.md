@@ -30,9 +30,15 @@ Para una instalación nueva, descarga el DEB y `SHA256SUMS` del [Release 0.8.12]
 )
 ```
 
-## Desarrollo de 0.8.13 TEST1
+## Próxima versión estable
 
-La rama de pruebas incorpora la consulta de actualizaciones sin contraseña, novedades autenticadas e instalación inmediata con reapertura de Configuración. Consulta [los cambios](CHANGELOG.md), [la guía del actualizador](docs/ACTUALIZACIONES.md) y [las pruebas de laboratorio](docs/PRUEBAS-ACTUALIZACIONES.md). El canal estable conserva la versión publicada.
+Encuentra 0.8.13-1 incorpora consulta de actualizaciones sin contraseña, novedades autenticadas y opciones de instalación manual y automática. Consulta el [historial de cambios](CHANGELOG.md) y las [pruebas y recuperación](docs/PRUEBAS-ACTUALIZACIONES.md).
+
+## Evolución del rendimiento
+
+![Medianas de CPU, memoria RSS y memoria PSS con Configuración visible](docs/rendimiento-0.8.13.svg)
+
+Las tres versiones se midieron con la misma sesión gráfica virtual en Link28, Configuración visible y una configuración de prueba sin carpetas indexadas. Cada métrica usa su propia escala con origen en cero. Consulta el [protocolo y las mediciones preliminares](docs/RENDIMIENTO.md) y el [CSV de la comparación](docs/rendimiento-0.8.13.csv).
 
 ## Uso
 

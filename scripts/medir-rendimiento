@@ -1,0 +1,121 @@
+#!/usr/bin/python3
+"""Mide paquetes extraídos en una sesión Xvfb privada con Configuración visible."""
+import argparse
+import csv
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+
+FIELDS = ('version', 'repeticion', 'calentamiento_s', 'muestra_s',
+          'cpu_pct', 'rss_mib', 'pss_mib')
+LAUNCH = """
+import os
+from pathlib import Path
+import gui_gtk4
+import update_client
+
+update_client.STATE = Path(os.environ['XDG_STATE_HOME']) / 'actualizador'
+update_client.REPOSITORY_CONFIG = update_client.STATE / 'updates.json'
+app = gui_gtk4.Encuentra()
+
+def show_settings(application):
+    application.preferences()
+    Path(os.environ['ENCUENTRA_BENCH_READY']).touch()
+
+app.connect_after('activate', show_settings)
+raise SystemExit(app.run(['encuentra']))
+"""
+
+
+def ticks(pid):
+    fields = (Path('/proc') / str(pid) / 'stat').read_text().rsplit(') ', 1)[1].split()
+    return int(fields[11]) + int(fields[12])
+
+
+def memory(pid):
+    values = {}
+    for line in (Path('/proc') / str(pid) / 'smaps_rollup').read_text().splitlines():
+        key, _, value = line.partition(':')
+        if key in ('Rss', 'Pss'):
+            values[key] = int(value.split()[0]) / 1024
+    return values['Rss'], values['Pss']
+
+
+def measure(code, directory, warmup, duration):
+    directory.mkdir()
+    data = directory / 'data' / 'busca-ai'
+    data.mkdir(parents=True)
+    (data / 'config.json').write_text(json.dumps({'roots': []}), encoding='utf-8')
+    ready = directory / 'ready'
+    env = os.environ | {
+        'PYTHONPATH': str(code), 'XDG_CONFIG_HOME': str(directory / 'config'),
+        'XDG_DATA_HOME': str(data.parent), 'XDG_STATE_HOME': str(directory / 'state'),
+        'XDG_CACHE_HOME': str(directory / 'cache'), 'GSETTINGS_BACKEND': 'memory',
+        'GTK_A11Y': 'none', 'GSK_RENDERER': 'cairo', 'GDK_BACKEND': 'x11',
+        'ENCUENTRA_BENCH_READY': str(ready),
+    }
+    with subprocess.Popen(['/usr/bin/python3', '-B', '-c', LAUNCH], env=env) as process:
+        try:
+            deadline = time.monotonic() + 15
+            while not ready.exists():
+                if process.poll() is not None or time.monotonic() > deadline:
+                    raise RuntimeError('Configuración no abrió en la sesión de medición')
+                time.sleep(0.05)
+            time.sleep(warmup)
+            start = time.monotonic()
+            before = ticks(process.pid)
+            time.sleep(duration)
+            after = ticks(process.pid)
+            elapsed = time.monotonic() - start
+            rss, pss = memory(process.pid)
+            cpu = 100 * (after - before) / os.sysconf('SC_CLK_TCK') / elapsed
+            return elapsed, cpu, rss, pss
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                process.wait(timeout=5)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--salida', type=Path, required=True)
+    parser.add_argument('--repeticiones', type=int, default=3)
+    parser.add_argument('--segundos', type=float, default=12)
+    parser.add_argument('--calentamiento', type=float, default=4)
+    parser.add_argument('paquetes', nargs='+', type=Path)
+    args = parser.parse_args()
+    if not os.environ.get('DISPLAY') or not os.environ.get('DBUS_SESSION_BUS_ADDRESS'):
+        parser.error('Ejecuta en una sesión privada dbus-run-session y xvfb-run')
+    if args.repeticiones < 1 or args.segundos <= 0 or args.calentamiento < 0:
+        parser.error('Repeticiones y tiempos fuera de rango')
+    with tempfile.TemporaryDirectory(prefix='encuentra-bench-') as temp:
+        root = Path(temp)
+        packages = {}
+        for package in args.paquetes:
+            name, version = subprocess.check_output(
+                ['dpkg-deb', '-f', package, 'Package', 'Version'], text=True).splitlines()
+            if name != 'Package: encuentra' or not version.startswith('Version: '):
+                parser.error(f'Paquete de Encuentra inválido: {package}')
+            version = version.removeprefix('Version: ')
+            if version in packages:
+                parser.error(f'Versión duplicada: {version}')
+            extracted = root / f'deb-{len(packages)}'
+            subprocess.run(['dpkg-deb', '-x', package, extracted], check=True)
+            packages[version] = extracted / 'usr/lib/encuentra'
+        with args.salida.open('w', encoding='utf-8', newline='') as output:
+            writer = csv.writer(output, lineterminator='\n')
+            writer.writerow(FIELDS)
+            for trial in range(1, args.repeticiones + 1):
+                for version, code in packages.items():
+                    sample = measure(code, root / f'{trial}-{version}',
+                                     args.calentamiento, args.segundos)
+                    writer.writerow((version, trial, args.calentamiento,
+                                     *(f'{value:.3f}' for value in sample)))
+                    output.flush()
+
+
+if __name__ == '__main__':
+    main()

@@ -1,0 +1,84 @@
+#!/usr/bin/python3
+"""Genera el SVG comparativo a partir del CSV de scripts/medir-rendimiento."""
+import argparse
+from collections import defaultdict
+import csv
+import math
+from pathlib import Path
+from statistics import median
+import xml.etree.ElementTree as ET
+
+METRICS = (
+    ('cpu_pct', 'CPU · % de un núcleo'),
+    ('rss_mib', 'RSS · MiB'),
+    ('pss_mib', 'PSS · MiB'),
+)
+COLORS = ('#596f9a', '#7f64b6', '#146f6a')
+
+
+def label(parent, x, y, value, *, size=14, weight=400, color='#29354d'):
+    ET.SubElement(parent, 'text', x=str(x), y=str(y), fill=color,
+                  **{'font-size': str(size), 'font-weight': str(weight)}).text = value
+
+
+def read_samples(path):
+    samples = defaultdict(list)
+    with path.open(encoding='utf-8', newline='') as file:
+        for row in csv.DictReader(file):
+            values = tuple(float(row[key]) for key, _ in METRICS)
+            if any(not math.isfinite(x) or x < 0 for x in values):
+                raise ValueError('El CSV contiene una medición inválida')
+            samples[row['version']].append(values)
+    if not samples or any(not version for version in samples):
+        raise ValueError('El CSV requiere al menos una versión con mediciones')
+    return samples
+
+
+def plot(samples):
+    height = 127 + 51 * len(samples)
+    svg = ET.Element('svg', xmlns='http://www.w3.org/2000/svg',
+                     viewBox=f'0 0 896 {height}', role='img',
+                     **{'aria-labelledby': 'titulo descripcion'})
+    ET.SubElement(svg, 'title', id='titulo').text = 'Evolución del rendimiento de Encuentra'
+    ET.SubElement(svg, 'desc', id='descripcion').text = (
+        'Medianas de CPU, RSS y PSS con Configuración visible. '
+        'Cada métrica tiene una escala independiente con origen en cero.')
+    ET.SubElement(svg, 'rect', width='896', height=str(height), rx='16', fill='#f5f7fb')
+    canvas = ET.SubElement(svg, 'g', **{'font-family': 'system-ui, sans-serif'})
+    label(canvas, 24, 33, 'Evolución del rendimiento', size=21, weight=700)
+    label(canvas, 24, 56, 'Configuración visible · mediana de las muestras', color='#435474')
+    axes = [tuple(median(row[i] for row in rows) for rows in samples.values())
+            for i in range(len(METRICS))]
+    for index, (_, title) in enumerate(METRICS):
+        x = 24 + index * 284
+        ET.SubElement(canvas, 'rect', x=str(x), y='72', width='264',
+                      height=str(height - 86), rx='10', fill='white')
+        label(canvas, x + 14, 99, title, weight=700)
+        largest = max(axes[index]) or 1
+        for i, ((version, rows), value) in enumerate(zip(samples.items(), axes[index])):
+            y = 123 + 51 * i
+            label(canvas, x + 14, y, f'{version}  (n={len(rows)})', size=13)
+            ET.SubElement(canvas, 'rect', x=str(x + 14), y=str(y + 8),
+                          width='175', height='10', rx='4', fill='#e5ebf5')
+            ET.SubElement(canvas, 'rect', x=str(x + 14), y=str(y + 8),
+                          width=f'{175 * value / largest:.2f}', height='10', rx='4',
+                          fill=COLORS[i % len(COLORS)])
+            label(canvas, x + 196, y + 17, f'{value:.2f}'.replace('.', ','), size=13, weight=650)
+    return svg
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('csv', type=Path)
+    parser.add_argument('svg', type=Path)
+    args = parser.parse_args()
+    try:
+        image = plot(read_samples(args.csv))
+    except (KeyError, ValueError) as error:
+        parser.error(str(error))
+    ET.indent(image)
+    ET.ElementTree(image).write(args.svg, encoding='utf-8', xml_declaration=True)
+
+
+if __name__ == '__main__':
+    main()
