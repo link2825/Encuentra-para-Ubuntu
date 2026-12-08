@@ -96,20 +96,88 @@ class SmartSearchTests(unittest.TestCase):
                 self.assertEqual(self.query(query), expected)
         self.assertEqual(parse('documentos word enero', NOW).summary, 'Word · Enero 2026 · Todas las ubicaciones')
 
-    def test_reference_catalog_is_versioned_and_resolvable(self):
+    def test_extension_prefix_matches_full_query_on_hits_and_fallback(self):
+        import search_index
+
+        excluded = self.root + '/excluido'
+        self.config['excludes'] = [excluded]
+        with engine.database() as conn:
+            data = []
+            for index in range(1, 4501):
+                ext = 'pdf' if index < 45 or index > 4200 else 'txt'
+                name = f'{index:05}.{ext}'
+                path = f'{self.root}/{'excluido/' if index < 5 else ''}{name}'
+                data.append((self.root, path, name, name, ext, index))
+                if index in {20, 22}:
+                    data.append((self.nas, path, name, name, ext, index + 1))
+            conn.executemany('INSERT INTO files VALUES (?,?,?,?,?,?)', data)
+            for query, limit, offset in [
+                ('pdf', 10, 0), ('pdf', 45, 10), ('ext:pdf', 15, 30),
+                ('ext:pdf;txt', 20, 30), ('ext:pdf', 40, 240),
+            ]:
+                with self.subTest(query=query, limit=limit, offset=offset):
+                    plan = parse(query, NOW)
+                    actual = engine.search(conn, self.config, plan, limit=limit, offset=offset)
+                    with patch.object(search_index, 'MAX_PREFIX_PAGE_END', 0):
+                        expected = engine.search(conn, self.config, plan, limit=limit, offset=offset)
+                    self.assertEqual(actual, expected)
+
+    def test_reference_examples_and_results(self):
         source = Path(engine.__file__).with_name('everything_catalog.json')
         catalog = json.loads(source.read_text())
         entries = catalog['entries']
         self.assertEqual(catalog['version'], 1)
         self.assertEqual(len({(item['id'], item['kind']) for item in entries}), len(entries))
-        self.assertGreater(len(entries), 700)
-        for entry in entries:
-            with self.subTest(kind=entry['kind'], name=entry['id']):
-                if entry['kind'] == 'date-constant' and entry['status'] == 'compatible':
-                    self.assertEqual(parse(entry['examples'][0], NOW).tree.items[0].field, 'modified')
-                if entry['kind'] == 'unit':
-                    query = entry['examples'][0]
-                    self.assertIn(parse(query, NOW).tree.items[0].field, {'size', 'duration'})
+        self.assertEqual(len(entries), 813)
+        samples = {
+            'dm:enero': ['Word.docx'],
+            'ext:docx;pdf': ['café.pdf', 'cafeína.pdf', 'factura.pdf', 'Word.docx'],
+            'name:factura': ['factura.pdf'],
+            'parent:/lab': ['café.pdf'],
+            'parent-path:/lab': ['café.pdf'],
+            'case:Word': ['Word.docx'],
+            'diacritics:café': ['café.pdf'],
+            'no-diacritics:café': ['café.pdf', 'cafeína.pdf'],
+            'file:': ['audio.mp3', 'café.pdf', 'cafeína.pdf', 'factura.pdf', 'foto.jpg',
+                      'video.mp4', 'Word.docx', 'zip.zip'],
+            'folder:': ['Carpeta'],
+            'path:/documentos': ['factura.pdf'],
+            'wildcards:*.pdf': ['café.pdf', 'cafeína.pdf', 'factura.pdf'],
+            'audio:': ['audio.mp3'],
+            'doc:': ['café.pdf', 'cafeína.pdf', 'factura.pdf', 'Word.docx'],
+            'image:': ['foto.jpg'],
+            'video:': ['video.mp4'],
+            'zip:': ['zip.zip'],
+            'pdf y factura': ['factura.pdf'],
+            'fotos excepto png': ['foto.jpg'],
+            '"documentos word enero"': [],
+        }
+        for name in ('audio.mp3', 'cafeína.pdf', 'foto.jpg', 'video.mp4', 'zip.zip'):
+            self.row(name)
+        self.row('café.pdf', root='/lab')
+        self.row('factura.pdf', root='/documentos')
+        self.row('Word.docx', day='2026-01-31')
+        self.row('Carpeta', folder=True, empty=True)
+        with engine.database() as conn:
+            for entry in entries:
+                if entry['status'] != 'compatible':
+                    continue
+                key, query = entry['id'], entry['examples'][0]
+                with self.subTest(kind=entry['kind'], name=key):
+                    parsed = parse(query, NOW)
+                    if entry['kind'] == 'date-constant':
+                        atom = parsed.tree.items[0]
+                        self.assertEqual(atom.field, 'modified')
+                        if key == 'unknown':
+                            self.assertEqual(atom.operation, 'unknown')
+                        else:
+                            self.assertLess(atom.value[0], atom.value[1])
+                    elif entry['kind'] == 'unit':
+                        from smart_search import SIZES
+                        self.assertEqual(parsed.tree.items[0].value, 2 * SIZES[key])
+                    else:
+                        result = engine.search(conn, self.config, parsed)
+                        self.assertEqual([row[1] for row in result], samples[query])
 
     def test_every_category_alias_and_extension(self):
         for key, group in VOCAB['categories'].items():

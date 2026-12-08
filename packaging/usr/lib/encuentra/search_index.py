@@ -25,6 +25,8 @@ INDEX_FIELDS = {
 XDG_KEYS = {'desktop': 'DESKTOP', 'download': 'DOWNLOAD', 'documents': 'DOCUMENTS',
             'pictures': 'PICTURES', 'music': 'MUSIC', 'videos': 'VIDEOS'}
 COMPARISONS = {'=', '!=', '>', '<', '>=', '<='}
+NAME_PREFIX_ROWS = 2048
+MAX_PREFIX_PAGE_END = 256
 
 
 @lru_cache(maxsize=16)
@@ -257,11 +259,41 @@ def search(conn, config, query, limit, offset, technical_file, notices=None, can
     order_by = column + suffix + ',f.path,f.root'
     if order == 'name':
         order_by = "(f.ext='/folder') DESC," + order_by
+    selection = ' WHERE ' + where + ' ORDER BY ' + order_by + ' LIMIT ? OFFSET ?'
+    parameters = [*args, row_limit, row_offset]
     if cancelled is not None:
         conn.set_progress_handler(cancelled, 2000)
     try:
-        rows = conn.execute(statement + ' WHERE ' + where + ' ORDER BY ' + order_by + ' LIMIT ? OFFSET ?',
-                            [*args, row_limit, row_offset]).fetchall()
+        rows = None
+        if (query.order == 'name' and not filters and 0 < row_limit
+                and row_limit + row_offset <= MAX_PREFIX_PAGE_END
+                and query.tree.operator == 'and' and len(query.tree.items) == 1
+                and isinstance(atom := query.tree.items[0], Atom)
+                and atom.field in {'category', 'ext'}):
+            extensions = (VOCAB['categories'][atom.value]['extensions']
+                          if atom.field == 'category' else atom.value)
+            if all('.' not in extension for extension in extensions):
+                # Skip the prefix on sparse extensions. This check reads at most
+                # the requested page end from the covering extension index.
+                ext_test, ext_args = member('ext', extensions)
+                page_end = row_limit + row_offset
+                enough = conn.execute(
+                    'SELECT 1 FROM files WHERE ' + ext_test + ' LIMIT 1 OFFSET ?',
+                    [*ext_args, page_end - 1],
+                ).fetchone()
+                if enough:
+                    # A full page from the existing name index is the same page
+                    # as the full, ordered query. Visibility still applies.
+                    prefix = (
+                        "SELECT path,name,modified,ext,root,norm FROM files INDEXED BY files_smart_name "
+                        "ORDER BY (ext='/folder') DESC,norm,path,root LIMIT ?"
+                    )
+                    candidate = 'SELECT f.path,f.name,f.modified,f.ext,f.root FROM (' + prefix + ') f'
+                    rows = conn.execute(candidate + selection, [NAME_PREFIX_ROWS, *parameters]).fetchall()
+                    if len(rows) < row_limit:
+                        rows = None
+        if rows is None:
+            rows = conn.execute(statement + selection, parameters).fetchall()
     except sqlite3.OperationalError:
         if cancelled is not None and cancelled():
             return []

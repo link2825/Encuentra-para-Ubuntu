@@ -128,3 +128,102 @@ versión. No representa memoria incremental por consulta.
 [rclone mount](https://rclone.org/commands/rclone_mount/) ·
 [ffprobe](https://ffmpeg.org/ffprobe.html) ·
 [Pillow](https://pillow.readthedocs.io/en/stable/reference/ExifTags.html).
+
+## Revisión del PR de TEST1
+
+La [auditoría por identificador](auditoria-everything-test1.tsv) conserva las
+813 entradas y los estados del catálogo. Para las 671 pendientes, cada fila
+incluye viabilidad, coste, dependencia y la comprobación que falta. Son
+estimaciones técnicas, con 115 entradas aún sin especificación suficiente
+para estimar su implementación. Las filas en estado parcial tienen un límite
+concreto. Las 78 filas compatibles cuentan con un caso representativo para
+validar el análisis, la conversión o los resultados sobre un índice sintético.
+La revisión detectó diferencias de sintaxis y composición en `file`, `folder`,
+`path`, `parent` y los comodines. La matriz las registra expresamente.
+
+| Viabilidad de las 671 pendientes | Entradas |
+| --- | ---: |
+| Viables por formato | 157 |
+| Requieren especificación | 115 |
+| Viables desde SQLite | 105 |
+| Viables en el analizador | 70 |
+| Viables mediante lectura explícita | 63 |
+| Funciones de interfaz o producto | 48 |
+| Equivalentes parciales que requieren revisión | 45 |
+| Viables según el origen | 42 |
+| Equivalencia Linux incierta | 25 |
+| Adaptación Linux de ejecutables | 1 |
+
+### Rendimiento de PDF y Word
+
+Se compararon la estable `0.8.13-1`, el commit `e81ba83` y la rama optimizada
+con 406 375 filas sintéticas, sin GTK ni acceso remoto. Se copiaron los mismos
+datos a cada variante y se ejecutaron 21 repeticiones por consulta con caché
+caliente, filtro técnico desactivado y límite 100. El [CSV de esta revisión](rendimiento-test1-pr2.csv)
+incluye p50, p95, CPU, RSS máximo del proceso, huellas de resultados ordenados
+y `EXPLAIN QUERY PLAN`.
+
+| Consulta | Estable p50 | e81ba83 p50 | Rama optimizada p50 |
+| --- | ---: | ---: | ---: |
+| PDF | 26,045 ms | 47,763 ms | 1,683 ms |
+| Word | 35,483 ms | 48,377 ms | 1,822 ms |
+| Extensión con una sola coincidencia | — | 0,014 ms | 0,021 ms |
+
+SQLite usaba `files_ext_modified` para buscar por extensión y construía un
+árbol temporal para ordenar todo el conjunto candidato. La rama optimizada
+usa primero el índice de extensión para comprobar que puede llenarse la
+página. Si hay suficientes filas, prueba las primeras 2 048 del índice
+`files_smart_name`. Un resultado que no llena la página se resuelve con la
+consulta original. No hay migración de esquema ni cambios de índices.
+Las huellas del conjunto ordenado coinciden en los siete casos comparados
+con `e81ba83`. Las pruebas cubren paginación, raíces superpuestas, exclusiones
+y las búsquedas que requieren la consulta completa. El coste absoluto de
+la extensión con una sola coincidencia subió unos 7 µs en esta medición.
+Las búsquedas con filtros adicionales y las páginas profundas conservan
+el plan general.
+
+### Actualización manual posterior desde la interfaz
+
+El DEB conservado de TEST1 se construyó desde `e81ba83`. La optimización de
+esta revisión pertenece al código del PR. Antes de distribuir otro binario
+debe prepararse una compilación identificable y volver a validarse. Debian
+ordena `0.8.13-1 < 0.8.14~test1 < 0.8.14-1`. El nombre del archivo contiene
+`0.8.14-test1`, que como versión Debian literal ordenaría *después* de
+`0.8.14-1`.
+
+1. Con autorización para el equipo de destino, conserva una copia verificable de
+   SQLite y de su configuración. Guarda también la fuente APT anterior, su
+   anillo y la política de actualizaciones. Usa como punto de partida el DEB
+   autenticado `0.8.13-1`.
+2. Aloja el archivo de laboratorio `testing` en una URL HTTPS independiente
+   con certificado de confianza. Verifica la vigencia de `InRelease`, la huella
+   del anillo y el SHA-256 de la candidata. El directorio de entrega local aún
+   no tiene una URL HTTPS operativa. El aprovisionamiento de la fuente se hace
+   con permisos de administrador, fuera de la interfaz. El archivo
+   `/etc/encuentra/updates.json` debe indicar la raíz HTTPS en `uri` y
+   `"channel":"testing"`. El anillo público dedicado va en
+   `/usr/share/keyrings/encuentra-archive-keyring.gpg`, propietario `root:root`
+   y modo `0644`. Para la instalación manual deja el temporizador desactivado.
+3. Abre **Configuración → Actualizaciones → Buscar actualizaciones**. Comprueba
+   que el diálogo muestra **Canal: Pruebas**, **0.8.14 TEST1** y sus novedades.
+   En ese diálogo elige **Actualizar ahora** y autoriza Polkit. El actualizador
+   valida el DEB, muestra el progreso y pide al residente que se retire justo
+   antes de instalar.
+4. Tras volver a abrirse **Actualizaciones**, verifica la versión confirmada, el
+   aviso de instalación y la conservación de los resultados del índice. Si el
+   instalador informa un fallo de dpkg, guarda el registro y consulta
+   `dpkg --audit` antes de recuperar. Conserva el DEB estable autenticado fuera
+   de la fuente de pruebas para una reversión manual.
+5. Cuando termine la prueba, restaura la fuente y el anillo anteriores si
+   corresponde y conserva la política previa. En Link28 la intervención,
+   incluso el primer cambio de canal, queda sujeta a autorización separada.
+
+El laboratorio verificó autenticación HTTPS/APT y las notas autenticadas,
+descarga, instalación, bloqueo de dpkg, fallo de `postinst` y recuperación.
+La prueba de migración y reversión confirmó las sumas de SQLite y configuración.
+El ciclo gráfico integral de Polkit, reinstancia y notificación queda pendiente
+de aceptación en una sesión gráfica aislada.
+
+[SQLite EXPLAIN QUERY PLAN](https://sqlite.org/eqp.html) ·
+[Orden de versiones Debian](https://www.debian.org/doc/debian-policy/ch-controlfields.html#version) ·
+[APT Secure](https://manpages.debian.org/testing/apt/apt-secure.8.en.html).
