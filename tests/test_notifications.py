@@ -15,7 +15,9 @@ class Notifications(unittest.TestCase):
     def test_notifications_follow_user_preferences_and_persist_deduplication(self):
         with tempfile.TemporaryDirectory() as directory, \
                 patch.object(client, 'USER_STATE', Path(directory)), \
+                patch.object(client, 'STATE', Path(directory)), \
                 patch.object(client, 'get_status') as status, \
+                patch.object(client, 'launched', return_value=True), \
                 patch.object(client.subprocess, 'run', return_value=SimpleNamespace(returncode=0)) as send:
             status.return_value = {'status': 'available', 'available': '0.8.12-1'}
             client.notify()

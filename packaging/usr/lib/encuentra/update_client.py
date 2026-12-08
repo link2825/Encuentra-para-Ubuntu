@@ -4,21 +4,30 @@ from datetime import datetime
 import fcntl
 import json
 import os
+import re
+import signal
+import uuid
 from pathlib import Path
 import subprocess
 import sys
 import time
 import tempfile
 
+import apt_pkg
 import gi
 gi.require_version('Gtk', '4.0')
 gi.require_version('Adw', '1')
-from gi.repository import Adw, Gio, GLib, Gtk
+from gi.repository import Adw, Gio, GLib, Gtk, Pango
 
 STATE = Path('/var/lib/encuentra-updates')
 USER_STATE = Path(os.environ.get('XDG_STATE_HOME', Path.home() / '.local/state')) / 'encuentra'
 APP_LOCK = Path('/run/encuentra-updates/application.lock')
 REPOSITORY_CONFIG = Path('/etc/encuentra/updates.json')
+HELPER = '/usr/lib/encuentra/encuentra-update'
+LAUNCHER = '/usr/bin/encuentra'
+RELEASES = 'https://github.com/link2825/Encuentra-para-Ubuntu/releases'
+ACTIVE = {'checking', 'downloading', 'verifying', 'preparing', 'closing',
+          'installing', 'verifying_install', 'recovering'}
 HOURS = (6, 12, 24, 48, 168)
 MESSAGES = {
     'unconfigured': 'Repositorio de actualizaciones sin configurar',
@@ -26,14 +35,28 @@ MESSAGES = {
     'checking': 'Buscando actualizaciones…',
     'current': 'Encuentra está actualizado',
     'available': 'Nueva versión disponible',
-    'deferred': 'Actualización pendiente. Sal de Encuentra para instalarla.',
+    'deferred': 'Aplazada hasta que terminen las operaciones activas.',
+    'closing': 'Esperando a que termine la actividad de Encuentra…',
+    'verifying': 'Verificando la autenticidad y la integridad…',
+    'verifying_install': 'Verificando la instalación…',
+    'preparing': 'Preparando la instalación…',
+    'recovering': 'Recuperando Encuentra…',
+    'recovered': 'Falló la instalación. Se restauró la versión anterior.',
+    'restarting': 'Reiniciando Encuentra…',
+    'changed': 'La versión disponible cambió. Vuelve a buscar actualizaciones.',
+    'cancelled': 'Actualización cancelada.',
+    'busy': 'Ya se está comprobando el repositorio.',
+    'timeout': 'Se agotó el tiempo de espera.',
+    'space': 'No hay espacio suficiente para descargar el paquete.',
+    'download_error': 'No se pudo completar la descarga.',
+    'verification': 'La integridad del paquete o de sus metadatos es inválida.',
     'downloading': 'Descargando actualización…',
     'installing': 'Instalando actualización…',
     'complete': 'Actualización completada',
     'offline': 'Sin conexión a Internet o sin resolución DNS',
     'repository': 'Repositorio no disponible',
     'signature': 'Firma o integridad inválida',
-    'apt_busy': 'APT está ocupado. Se volverá a intentar si hay una actualización pendiente.',
+    'apt_busy': 'APT está ocupado. Vuelve a intentarlo cuando termine la otra operación.',
     'installation_error': 'Error de instalación',
 }
 
@@ -63,23 +86,50 @@ def get_status():
     return read(STATE / 'status.json')
 
 
+def display_version(version):
+    return re.sub(r'[~-](test|alpha|beta|rc)([0-9]+)(?:-[0-9]+)?$',
+                  lambda match: f' {match[1].upper()}{match[2]}', version)
+
+
 def notification(state):
     status = state.get('status')
     if status in ('available', 'deferred') and state.get('available'):
         version = state['available']
-        detail = f'{version}. Se instalará cuando Encuentra termine su actividad.' if status == 'deferred' else version
+        detail = display_version(version)
+        if status == 'deferred':
+            detail += '. Se instalará cuando Encuentra termine su actividad.'
         return f'available:{version}', 'Encuentra: nueva versión disponible', detail
-    if status == 'complete':
-        version = state.get('installed', '')
-        return f'complete:{version}', 'Encuentra se ha actualizado correctamente', version
-    if status in ('offline', 'repository', 'signature', 'installation_error'):
+    if status == 'complete' and launched(state):
+        version = state['installed']
+        body = f"{display_version(state.get('previous', '—'))} → {display_version(version)} · {date(state.get('updated'))}"
+        return f'complete:{version}', 'Encuentra se ha actualizado correctamente', body
+    if status in ('offline', 'repository', 'signature', 'verification', 'timeout',
+                  'download_error', 'space', 'installation_error', 'recovered'):
         return f'error:{status}', 'No se pudo actualizar Encuentra', MESSAGES[status]
     return None
 
 
-def notify():
-    if not read(USER_STATE / 'preferences.json').get('notifications', True):
+def notification_action(process, result):
+    try:
+        _, output, _ = process.communicate_utf8_finish(result)
+        if process.get_successful() and output.strip() == 'notes':
+            Gio.Subprocess.new([LAUNCHER, '--news'], Gio.SubprocessFlags.NONE)
+    except GLib.Error:
+        pass
+
+
+def deliver_notification(title, body, details=False):
+    command = ['/usr/bin/notify-send', '--app-name=Encuentra', '--icon=encuentra',
+               '--hint=string:desktop-entry:local.encuentra.Gtk4']
+    if details:
+        process = Gio.Subprocess.new([*command, '--action=notes=Ver novedades', title, body],
+                                     Gio.SubprocessFlags.STDOUT_PIPE)
+        process.communicate_utf8_async(None, None, notification_action)
         return True
+    return subprocess.run([*command, title, body], timeout=4, capture_output=True).returncode == 0
+
+
+def notify():
     try:
         USER_STATE.mkdir(parents=True, mode=0o700, exist_ok=True)
         with (USER_STATE / 'notifications.lock').open('a') as lock:
@@ -88,6 +138,10 @@ def notify():
             except BlockingIOError:
                 return True
             state = get_status()
+            if state.get('status') == 'complete' and not state.get('manual') and not launched(state):
+                reopen_if_needed(state)
+            if not read(USER_STATE / 'preferences.json').get('notifications', True):
+                return True
             event = notification(state)
             history_path = USER_STATE / 'notifications.json'
             history = read(history_path)
@@ -98,17 +152,14 @@ def notify():
                 kind = key.split(':', 1)[0]
                 if history.get(kind) == key:
                     return True
-                result = subprocess.run(
-                    ['/usr/bin/notify-send', '--app-name=Encuentra', '--icon=encuentra',
-                     '--hint=string:desktop-entry:local.encuentra.Gtk4', title, body],
-                    timeout=4, check=False, capture_output=True,
-                )
-                if result.returncode == 0:
+                policy = read(STATE / 'policy.json')
+                details = kind == 'available' and not policy.get('automatic_install', True)
+                if deliver_notification(title, body, details):
                     history[kind] = key
                     write(history_path, history)
             elif read(history_path) != history:
                 write(history_path, history)
-    except (OSError, subprocess.TimeoutExpired):
+    except (OSError, GLib.Error, subprocess.TimeoutExpired):
         pass
     return True
 
@@ -117,25 +168,119 @@ def date(value):
     return datetime.fromtimestamp(value).astimezone().strftime('%x %H:%M %Z') if value else '—'
 
 
+def transaction_running():
+    try:
+        with (STATE / 'worker.lock').open() as lock:
+            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        return False
+    except BlockingIOError:
+        return True
+    except OSError:
+        return False
+
+
+def ready(version):
+    try:
+        write(USER_STATE / 'running.json', {'pid': os.getpid(), 'version': version,
+                                            'started': int(time.time())})
+    except OSError:
+        pass
+
+
+def launched(state):
+    receipt = read(USER_STATE / 'running.json')
+    if not receipt.get('pid') or receipt.get('version') != state.get('installed'):
+        return False
+    if receipt.get('started', 0) < state.get('updated', 0):
+        return False
+    try:
+        return b'gui_gtk4.py' in Path(f"/proc/{int(receipt['pid'])}/cmdline").read_bytes()
+    except (OSError, ValueError):
+        return False
+
+
+def reopen_if_needed(state):
+    marker = USER_STATE / 'last-reopen.json'
+    if read(marker).get('updated') != state.get('updated'):
+        Gio.Subprocess.new([LAUNCHER, '--background'], Gio.SubprocessFlags.NONE)
+        write(marker, {'updated': state.get('updated')})
+
+
+def official_link(entry):
+    value = entry.get('release', '')
+    if isinstance(value, str) and re.fullmatch(
+            re.escape(RELEASES) + r'/tag/[A-Za-z0-9._~-]+', value):
+        return value
+    return RELEASES
+
+
+def label(text, css=None):
+    widget = Gtk.Label(label=text, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR, xalign=0)
+    if css:
+        widget.add_css_class(css)
+    return widget
+
+
+def notes_content(entries):
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    for entry in entries:
+        box.append(label(display_version(entry['version']), 'heading'))
+        found = False
+        for section in entry.get('notes', []):
+            title, items = section.get('title'), section.get('items')
+            if not isinstance(title, str) or not isinstance(items, list) or not items:
+                continue
+            box.append(label(title, 'heading'))
+            for item in items:
+                if isinstance(item, str):
+                    box.append(label(f'• {item}'))
+                    found = True
+        if not found:
+            box.append(label('No hay novedades disponibles para esta versión.'))
+        link = Gtk.LinkButton(uri=official_link(entry), label='Lanzamiento oficial en GitHub',
+                              halign=Gtk.Align.START)
+        box.append(link)
+    if not entries:
+        box.append(label('No hay versiones disponibles en el historial de este canal.'))
+    return box
+
+
+def message(parent, title, description):
+    dialog = Adw.AlertDialog(heading=title, body=description)
+    dialog.add_response('ok', 'Aceptar')
+    dialog.set_default_response('ok')
+    dialog.present(parent)
+
+
 class UpdatesGroup(Adw.PreferencesGroup):
-    def __init__(self, version, close_app):
+    def __init__(self, version, _close_app=None):
         super().__init__(title='Actualizaciones')
         self.version = version
-        self.status_rows = {}
-        self.process = None
         self.feedback = ''
         self.policy = None
+        self.process = None
+        self.probe_result = {}
+        self.refresh_source = 0
+        self.status_rows = {}
         for key, title in (
             ('installed', 'Versión instalada'), ('available', 'Versión disponible'),
             ('channel', 'Canal'), ('checked', 'Última comprobación'),
-            ('updated', 'Última actualización'), ('status', 'Estado'),
+            ('updated', 'Última actualización'), ('next', 'Próxima comprobación automática'),
+            ('status', 'Estado'),
         ):
             row = Adw.ActionRow(title=title, use_markup=False)
             self.status_rows[key] = row
             self.add(row)
-        self.check = self.button('Buscar actualizaciones', lambda *_: self.invoke('check'))
-        self.install = self.button('Actualizar ahora', self.request_install)
-        self.quit = self.button('Salir de Encuentra', lambda *_: close_app())
+
+        actions = Gtk.Box(spacing=8, margin_top=8)
+        self.add(actions)
+        self.spinner = Gtk.Spinner(visible=False)
+        actions.append(self.spinner)
+        self.check = self.button('Buscar actualizaciones', self.check_now, actions)
+        self.cancel = self.button('Cancelar', self.cancel_probe, actions)
+        self.install = self.button('Actualizar ahora', self.show_available)
+        self.news = self.button('Ver novedades', self.show_available)
+        self.history = self.button('Historial de versiones', self.show_history)
         self.auto_check = Adw.SwitchRow(title='Buscar automáticamente')
         self.auto_install = Adw.SwitchRow(title='Instalar automáticamente')
         self.notifications = Adw.SwitchRow(title='Mostrar notificaciones')
@@ -149,7 +294,12 @@ class UpdatesGroup(Adw.PreferencesGroup):
         self.refresh()
         self.connect('map', self.on_map)
         self.connect('unmap', self.on_unmap)
-        self.refresh_source = 0
+
+    def button(self, title, callback, box=None):
+        button = Gtk.Button(label=title, halign=Gtk.Align.START, margin_top=4)
+        button.connect('clicked', callback)
+        (box.append if box is not None else self.add)(button)
+        return button
 
     def on_map(self, *_):
         self.refresh()
@@ -160,42 +310,49 @@ class UpdatesGroup(Adw.PreferencesGroup):
             GLib.source_remove(self.refresh_source)
             self.refresh_source = 0
 
-    def button(self, title, callback):
-        button = Gtk.Button(label=title, halign=Gtk.Align.START, margin_top=8)
-        button.connect('clicked', callback)
-        self.add(button)
-        return button
+    def state(self):
+        system = get_status()
+        latest = self.probe_result
+        if (latest.get('checked', 0) >= system.get('checked', 0)
+                and system.get('status') not in ACTIVE and system.get('status') != 'unconfigured'):
+            return system | latest
+        return system
 
     def refresh(self):
-        state = get_status()
+        state = self.state()
         policy = read(STATE / 'policy.json')
+        hours = policy.get('hours', 24)
         if self.policy != policy:
             self.auto_check.set_active(policy.get('automatic_check', True))
             self.auto_install.set_active(policy.get('automatic_install', True))
-            self.frequency.set_selected(HOURS.index(policy.get('hours', 24)))
+            self.frequency.set_selected(HOURS.index(hours))
             self.policy = policy
         configured = REPOSITORY_CONFIG.is_file()
-        status = state.get('status', 'repository' if configured else 'unconfigured')
-        if state.get('installed', self.version) != self.version and status == 'complete':
-            status_label = 'Pendiente de reiniciar Encuentra'
+        status = state.get('status')
+        idle = self.process is None
+        last_auto = get_status().get('checked', 0)
+        if policy.get('automatic_check', True):
+            next_check = date(last_auto + hours * 3600) if last_auto else 'En el próximo ciclo del temporizador'
         else:
-            status_label = MESSAGES.get(status, MESSAGES['repository'])
+            next_check = 'Desactivada'
         info = {
-            'installed': state.get('installed', self.version),
-            'available': state.get('available') or '—',
+            'installed': display_version(self.version),
+            'available': display_version(state.get('available') or '—'),
             'channel': 'Pruebas' if state.get('channel') == 'testing' else 'Estable',
             'checked': date(state.get('checked')),
             'updated': date(state.get('updated')),
-            'status': self.feedback or status_label,
+            'next': next_check if configured else 'Repositorio sin configurar',
+            'status': self.feedback or MESSAGES.get(status, 'Sin comprobaciones registradas'),
         }
         for key, value in info.items():
             self.status_rows[key].set_subtitle(value)
-        idle = self.process is None
-        self.check.set_sensitive(configured and idle)
-        self.save.set_sensitive(idle)
-        self.install.set_visible(bool(state.get('available')) and status in ('available', 'deferred', 'apt_busy', 'disabled'))
-        self.install.set_sensitive(idle and not state.get('pending_manual'))
-        self.quit.set_visible(bool(state.get('pending')))
+        self.check.set_sensitive(configured and idle and status not in ACTIVE)
+        self.history.set_sensitive(configured and idle and status not in ACTIVE)
+        self.save.set_sensitive(idle and status not in ACTIVE)
+        self.install.set_visible(bool(state.get('available')) and status not in ACTIVE)
+        self.news.set_visible(self.install.get_visible())
+        self.install.set_sensitive(idle)
+        self.news.set_sensitive(idle)
         return True
 
     def save_notifications(self, row, *_):
@@ -208,57 +365,260 @@ class UpdatesGroup(Adw.PreferencesGroup):
     def save_policy(self, *_):
         flags = ('on' if self.auto_check.get_active() else 'off',
                  'on' if self.auto_install.get_active() else 'off')
-        self.invoke('policy', *flags, str(HOURS[self.frequency.get_selected()]))
-
-    def request_install(self, *_):
-        version = get_status().get('available')
-        if version:
-            self.invoke('request', version)
-
-    def invoke(self, command, *args):
-        if self.process is not None:
-            return
-        self.feedback = 'Guardando preferencias…' if command == 'policy' else MESSAGES['checking']
-        try:
-            self.process = Gio.Subprocess.new(
-                ['/usr/bin/pkexec', '--disable-internal-agent',
-                 '/usr/lib/encuentra/encuentra-update', command, *args],
-                Gio.SubprocessFlags.NONE,
-            )
-            self.process.wait_async(None, self.finished)
-        except GLib.Error:
-            self.feedback = 'No se pudo iniciar el actualizador.'
+        self.feedback = 'Guardando preferencias…'
+        self.process = Gio.Subprocess.new(
+            ['/usr/bin/pkexec', '--disable-internal-agent', HELPER, 'policy', *flags,
+             str(HOURS[self.frequency.get_selected()])], Gio.SubprocessFlags.NONE)
+        self.process.wait_async(None, self.policy_finished)
         self.refresh()
 
-    def finished(self, process, result):
-        try:
-            process.wait_finish(result)
-            code = process.get_exit_status() if process.get_if_exited() else -1
-            self.feedback = {
-                0: '', 2: 'La versión disponible cambió. Vuelve a comprobarla.',
-                75: 'Hay otra operación de actualización en curso.',
-                126: 'Autenticación cancelada.', 127: 'No se concedió la autorización.',
-            }.get(code, 'No se pudo completar la operación.')
-        except GLib.Error:
-            self.feedback = 'No se pudo completar la operación.'
+    def policy_finished(self, process, result):
+        process.wait_finish(result)
+        self.feedback = '' if process.get_successful() else 'No se guardaron las preferencias del equipo.'
         self.process = None
         self.refresh()
 
+    def check_now(self, *_args, history=False):
+        if self.process is not None:
+            return
+        try:
+            self.process = Gio.Subprocess.new([HELPER, 'probe'], Gio.SubprocessFlags.STDOUT_PIPE)
+        except GLib.Error:
+            message(self, 'No se pudo buscar', 'No se pudo iniciar la comprobación. Puedes reintentar.')
+            return
+        self.feedback = MESSAGES['checking']
+        self.spinner.set_visible(True)
+        self.spinner.start()
+        self.cancel.set_visible(True)
+        self.process.communicate_utf8_async(None, None, self.probe_finished, history)
+        self.refresh()
 
-def resume_background():
-    while get_status().get('pending'):
-        time.sleep(2)
-    # The terminal status can be saved just before the service unlocks.
+    def cancel_probe(self, *_):
+        if self.process is not None and self.spinner.get_visible():
+            self.process.send_signal(signal.SIGTERM)
+            self.feedback = MESSAGES['cancelled']
+
+    def probe_finished(self, process, result, history):
+        try:
+            _, output, _ = process.communicate_utf8_finish(result)
+            response = json.loads(output) if process.get_successful() else {}
+        except (GLib.Error, ValueError):
+            response = {}
+        cancelled = self.feedback == MESSAGES['cancelled']
+        self.feedback = MESSAGES['cancelled'] if cancelled else ''
+        self.process = None
+        self.spinner.stop()
+        self.spinner.set_visible(False)
+        self.cancel.set_visible(False)
+        self.probe_result = response
+        self.refresh()
+        if cancelled or not self.get_mapped():
+            return
+        status = response.get('status')
+        if history and status in ('available', 'current'):
+            self.show_history()
+        elif status == 'available':
+            self.show_available()
+        elif status == 'current':
+            channel = 'Pruebas' if response['channel'] == 'testing' else 'Estable'
+            message(self, 'Encuentra está actualizado',
+                    f"{display_version(self.version)} · {channel}\nÚltima comprobación: {date(response['checked'])}")
+        else:
+            message(self, 'No se pudo buscar',
+                    MESSAGES.get(status, 'La comprobación no respondió.') + ' Puedes reintentar.')
+
+    def show_history(self, *_):
+        state = self.state()
+        if 'releases' not in state:
+            self.check_now(history=True)
+            return
+        dialog = Adw.AlertDialog(heading='Historial de versiones', content_width=640, content_height=500,
+                                 extra_child=notes_content(state['releases']))
+        dialog.add_response('ok', 'Aceptar')
+        dialog.present(self)
+
+    def show_available(self, *_):
+        state = self.state()
+        version = state.get('available')
+        if not version:
+            return
+        releases = state.get('releases', [])
+        selected = next((entry for entry in releases if entry['version'] == version), {'version': version})
+        # The backend supplies a descending Debian-ordered list for this signed suite.
+        apt_pkg.init_system()
+        visible = [entry for entry in releases
+                   if (apt_pkg.version_compare(entry['version'], self.version) > 0
+                       and apt_pkg.version_compare(entry['version'], version) <= 0)]
+        channel = 'Pruebas' if state.get('channel') == 'testing' else 'Estable'
+        try:
+            published = datetime.fromisoformat(selected.get('published', '')).astimezone().strftime('%d/%m/%Y %H:%M')
+        except (ValueError, TypeError):
+            published = 'No disponible'
+        size = GLib.format_size(selected['size']) if selected.get('size') else 'No disponible'
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        content.append(label('Novedades de esta versión', 'heading'))
+        content.append(notes_content(visible or [selected]))
+        content.append(label('¿Deseas descargar e instalar esta actualización?', 'heading'))
+        dialog = Adw.AlertDialog(
+            heading='Actualización disponible',
+            content_width=640,
+            content_height=520,
+            body=(f'Instalada: {display_version(self.version)}   ·   Disponible: {display_version(version)}\n'
+                  f'Publicación: {published}   ·   Descarga: {size}   ·   Canal: {channel}'),
+            extra_child=content,
+        )
+        dialog.add_response('later', 'Ahora no')
+        dialog.add_response('install', 'Actualizar ahora')
+        dialog.set_close_response('later')
+        dialog.set_response_appearance('install', Adw.ResponseAppearance.SUGGESTED)
+        dialog.connect('response::install', lambda *_: self.start_install(version))
+        dialog.present(self)
+
+    def start_install(self, version):
+        try:
+            Gio.Subprocess.new([sys.executable, str(Path(__file__)), '--install', version],
+                               Gio.SubprocessFlags.NONE)
+        except GLib.Error:
+            message(self, 'No se pudo iniciar la instalación', 'Vuelve a intentarlo desde Actualizaciones.')
+
+
+class InstallProgress(Adw.Application):
+    def __init__(self, version):
+        super().__init__(application_id='local.encuentra.UpdateProgress',
+                         flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
+        self.version = version
+        self.operation = uuid.uuid4().hex
+        self.process = None
+        self.restarting = False
+        self.deadline = 0
+        self.pulse = 0
+
+    def do_activate(self):
+        if self.get_active_window():
+            self.get_active_window().present()
+            return
+        self.window = Adw.ApplicationWindow(application=self, title='Actualizar Encuentra', default_width=560)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, margin_top=22,
+                      margin_bottom=22, margin_start=22, margin_end=22)
+        self.window.set_content(box)
+        box.append(label(f'Encuentra {display_version(self.version)}', 'title-2'))
+        self.stage = label('Esperando autorización…')
+        box.append(self.stage)
+        self.bar = Gtk.ProgressBar()
+        box.append(self.bar)
+        actions = Gtk.Box(spacing=8, halign=Gtk.Align.END)
+        self.details = Gtk.Button(label='Ver novedades', visible=False)
+        self.details.connect('clicked', lambda *_: Gio.Subprocess.new([LAUNCHER, '--news'],
+                                                                     Gio.SubprocessFlags.NONE))
+        actions.append(self.details)
+        self.action = Gtk.Button(label='Cancelar')
+        self.action.connect('clicked', self.cancel)
+        actions.append(self.action)
+        box.append(actions)
+        self.window.connect('close-request', lambda *_: self.process is not None or self.restarting)
+        self.window.present()
+        try:
+            self.process = Gio.Subprocess.new(
+                ['/usr/bin/pkexec', '--disable-internal-agent', HELPER, 'install', self.version,
+                 '--operation', self.operation], Gio.SubprocessFlags.STDIN_PIPE)
+        except GLib.Error:
+            self.finish('No se pudo iniciar el instalador.')
+            return
+        self.process.wait_async(None, self.installed)
+        self.pulse = GLib.timeout_add(250, self.refresh)
+
+    def cancel(self, *_):
+        if self.process is not None:
+            try:
+                self.process.get_stdin_pipe().write_all(b'cancel\n', None)
+                self.action.set_sensitive(False)
+            except GLib.Error:
+                pass
+        else:
+            self.window.close()
+
+    def refresh(self):
+        if self.restarting:
+            if launched(get_status()):
+                state = get_status()
+                self.details.set_visible(True)
+                self.finish(f"Encuentra se ha actualizado correctamente\n"
+                            f"{display_version(state.get('previous', '—'))} → "
+                            f"{display_version(self.version)} · {date(state.get('updated'))}")
+                return GLib.SOURCE_REMOVE
+            if time.monotonic() >= self.deadline:
+                self.finish('El paquete quedó instalado, pero no se pudo confirmar el reinicio de Encuentra.')
+                return GLib.SOURCE_REMOVE
+        elif self.process is not None:
+            state = get_status()
+            if state.get('operation') == self.operation:
+                status = state.get('status')
+                self.stage.set_text(MESSAGES.get(status, 'Preparando la instalación…'))
+                if status in ('installing', 'verifying_install', 'recovering'):
+                    self.action.set_sensitive(False)
+                if status == 'downloading' and state.get('total'):
+                    amount, total = state.get('downloaded', 0), state['total']
+                    fraction = amount / total
+                    self.bar.set_fraction(fraction)
+                    self.bar.set_text(f'{GLib.format_size(amount)} de {GLib.format_size(total)} · {fraction:.0%}')
+                    self.bar.set_show_text(True)
+                    return GLib.SOURCE_CONTINUE
+        self.bar.set_show_text(False)
+        self.bar.pulse()
+        return GLib.SOURCE_CONTINUE
+
+    def installed(self, process, result):
+        process.wait_finish(result)
+        code = process.get_exit_status() if process.get_if_exited() else -1
+        self.process = None
+        state = get_status()
+        if code == 0 and state.get('operation') == self.operation and state.get('installed') == self.version:
+            self.restarting = True
+            self.deadline = time.monotonic() + 25
+            self.stage.set_text(MESSAGES['restarting'])
+            self.action.set_sensitive(False)
+            try:
+                Gio.Subprocess.new([LAUNCHER, '--background', '--updates'], Gio.SubprocessFlags.NONE)
+            except GLib.Error:
+                pass
+            return
+        failure = {75: 'Ya hay otra operación de actualización.', 126: 'Autorización cancelada.',
+                   127: 'No se concedió la autorización.'}.get(code)
+        if not failure and state.get('operation') == self.operation:
+            failure = MESSAGES.get(state.get('status'))
+            if state.get('status') == 'installation_error':
+                failure += ' Consulta el estado de dpkg antes de reintentar.'
+        if self.pulse:
+            GLib.source_remove(self.pulse)
+        self.finish(failure or 'No se pudo completar la actualización.')
+
+    def finish(self, result):
+        self.restarting = False
+        self.stage.set_text(result)
+        self.bar.set_visible(False)
+        self.action.set_label('Aceptar')
+        self.action.set_sensitive(True)
+
+
+def resume_background(reopen=False):
+    deadline = time.monotonic() + 620
+    while get_status().get('pending') and transaction_running() and time.monotonic() < deadline:
+        time.sleep(0.5)
     with APP_LOCK.open() as lock:
         fcntl.flock(lock, fcntl.LOCK_SH)
-    launcher = '/usr/bin/encuentra'
-    os.execv(launcher, [launcher, '--background'])
+    args = [LAUNCHER, '--background']
+    if reopen:
+        args.append('--updates')
+    os.execv(LAUNCHER, args)
 
 
 if __name__ == '__main__':
-    if sys.argv[1:] == ['--resume-background']:
-        resume_background()
-    # XDG autostart keeps notifications available when the GUI is closed.
+    if os.geteuid() == 0:
+        raise SystemExit(1)
+    if len(sys.argv) == 3 and sys.argv[1] == '--install':
+        raise SystemExit(InstallProgress(sys.argv[2]).run([sys.argv[0]]))
+    if '--resume-background' in sys.argv[1:]:
+        resume_background('--updates' in sys.argv[1:])
     loop = GLib.MainLoop()
 
     def poll():
@@ -268,5 +628,5 @@ if __name__ == '__main__':
         return notify()
 
     notify()
-    GLib.timeout_add_seconds(30, poll)
+    GLib.timeout_add_seconds(10, poll)
     loop.run()

@@ -6,6 +6,8 @@ import fcntl
 import time
 import re
 import shutil
+import sqlite3
+import threading
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -17,7 +19,7 @@ gi.require_version('Gtk', '4.0')
 gi.require_version('Adw', '1')
 from gi.repository import Gtk, Adw, Gio, GLib, Gdk, Pango
 import engine
-from update_client import APP_LOCK, UpdatesGroup, get_status
+from update_client import APP_LOCK, UpdatesGroup, display_version, get_status, ready, transaction_running
 
 def package_version():
     module = Path(__file__).resolve()
@@ -32,7 +34,7 @@ def package_version():
 
 
 VERSION = package_version()
-DISPLAY_VERSION = VERSION.split(':', 1)[-1].rsplit('-', 1)[0]
+DISPLAY_VERSION = display_version(VERSION)
 CSS = '''
 window.encuentra {background:#211d29;}
 .search {
@@ -93,22 +95,31 @@ class Encuentra(Adw.Application):
         self.background = False
         self.resume_after_update = False
         self.background_jobs = set()
+        self.index_job = None
+        self.resume_updates = False
+        self.retiring = False
+
+    def do_startup(self):
+        Adw.Application.do_startup(self)
+        self.migrate_legacy_shortcut()
+        GLib.timeout_add_seconds(1, self.check_background_update)
 
     def do_command_line(self, command_line):
         args = command_line.get_arguments()
-        if '--background' in args:
-            if not self.background:
-                self.background = True
-                self.hold()
-                GLib.timeout_add_seconds(2, self.check_background_update)
-            # Background startup must not access widgets before build().
-            # Index polling starts when the UI is constructed.
-            if self.window is not None:
-                self.poll_index()
-            return 0
-        self.activate()
-        if '--settings' in args:
-            self.preferences()
+        if '--background' in args and not self.background:
+            self.background = True
+            self.hold()
+        show_updates = '--updates' in args or '--news' in args
+        if '--background' not in args or '--settings' in args or show_updates:
+            self.activate()
+            if '--settings' in args or show_updates:
+                self.preferences(show_updates=show_updates)
+                if '--news' in args:
+                    if self.updates_group.state().get('available'):
+                        self.updates_group.show_available()
+                    else:
+                        self.updates_group.show_history()
+        ready(VERSION)
         return 0
 
     def submit_background_job(self, function, *args):
@@ -118,23 +129,29 @@ class Encuentra(Adw.Application):
         return future
 
     def check_background_update(self):
-        # Retire only a resident whose search and settings windows are hidden.
-        # A separate index worker holds its own shared lock until it finishes.
-        if (self.pending or self.background_jobs or
-                (self.window is not None and self.window.get_visible()) or
-                (self.preferences_dialog is not None and self.preferences_dialog.get_visible())):
+        state = get_status()
+        if (state.get('status') != 'closing' or not state.get('pending')
+                or not state.get('verified') or not transaction_running()):
             return GLib.SOURCE_CONTINUE
-        if get_status().get('status') == 'deferred':
-            self.resume_after_update = True
-            self.quit()
-            return GLib.SOURCE_REMOVE
-        return GLib.SOURCE_CONTINUE
+        if self.pending or self.background_jobs or (self.file_dialog is not None):
+            return GLib.SOURCE_CONTINUE
+        # Retire only once the APT worker has verified the downloaded package.
+        # The indexer's shared lock protects any independent index process.
+        self.retiring = True
+        self.resume_after_update = True
+        self.resume_updates = bool(state.get('manual'))
+        self.quit()
+        return GLib.SOURCE_REMOVE
+
+    def focus_search(self):
+        self.entry.grab_focus()
+        return GLib.SOURCE_REMOVE
 
     def do_activate(self):
         if self.window is None:
             self.build()
         self.window.present()
-        GLib.idle_add(self.entry.grab_focus)
+        GLib.idle_add(self.focus_search)
 
     def build(self):
         self.window = Adw.ApplicationWindow(application=self, title='Encuentra')
@@ -596,9 +613,12 @@ class Encuentra(Adw.Application):
 
     @staticmethod
     def read_metadata(path, directory):
+        cancellable = Gio.Cancellable()
+        timeout = threading.Timer(8, cancellable.cancel)
+        timeout.start()
         try:
             file = Encuentra.file_ref(path)
-            info = file.query_info('standard::size,time::created,time::modified', Gio.FileQueryInfoFlags.NONE, None)
+            info = file.query_info('standard::size,time::created,time::modified', Gio.FileQueryInfoFlags.NONE, cancellable)
             size = 'Carpeta' if directory else (GLib.format_size(info.get_size()) if info.has_attribute('standard::size') else 'No disponible')
             def date(key):
                 if not info.has_attribute(key):
@@ -608,6 +628,8 @@ class Encuentra(Adw.Application):
             return f'Tamaño: {size}\nCreado: {date("time::created")}\nModificado: {date("time::modified")}'
         except (GLib.Error, OSError) as exc:
             return 'Metadatos no disponibles: ' + str(exc)
+        finally:
+            timeout.cancel()
 
     def metadata_ready(self, serial, label, future):
         if serial == self.metadata_serial:
@@ -649,8 +671,10 @@ class Encuentra(Adw.Application):
             path, name, date, available, directory = self.files[0]
             self.open_file(path, directory)
 
-    def preferences(self):
+    def preferences(self, show_updates=False):
         if self.preferences_dialog is not None and self.preferences_dialog.get_visible():
+            if show_updates:
+                self.preferences_dialog.set_visible_page_name('updates')
             self.preferences_dialog.present()
             return
         config = engine.settings()
@@ -658,8 +682,13 @@ class Encuentra(Adw.Application):
                                        title=f'Configuración de Encuentra — {DISPLAY_VERSION}')
         self.preferences_dialog = dialog
         dialog.connect('close-request', self.on_preferences_closed)
-        dialog.set_default_size(650, 560)
-        page = Adw.PreferencesPage()
+        dialog.set_default_size(720, 640)
+        # PreferencesWindow supplies a shared header for both pages and its search.
+        header = next(widget for widget in self._walk(dialog) if isinstance(widget, Adw.HeaderBar))
+        version = Gtk.Label(label=f'Versión {DISPLAY_VERSION}')
+        version.add_css_class('dim-label')
+        header.pack_end(version)
+        page = Adw.PreferencesPage(name='general', title='General', icon_name='preferences-system-symbolic')
         dialog.add(page)
         roots = Adw.PreferencesGroup(title='Carpetas indexadas', description='Ubicaciones locales y montajes SMB/GVfs')
         page.add(roots)
@@ -750,7 +779,19 @@ class Encuentra(Adw.Application):
         shortcuts.add(Adw.ActionRow(title='Esc', subtitle='Ocultar Encuentra'))
         shortcuts.add(Adw.ActionRow(title='Intro', subtitle='Abrir el primer resultado'))
         shortcuts.add(Adw.ActionRow(title='Ctrl + L', subtitle='Enfocar la barra de búsqueda'))
-        page.add(UpdatesGroup(VERSION, self.quit))
+        updates = Adw.PreferencesPage(name='updates', title='Actualizaciones',
+                                      icon_name='system-software-update-symbolic')
+        # Show the selected build's purpose in testing packages.
+        if re.search(r'~test[0-9]+$', VERSION):
+            notices = Adw.PreferencesGroup()
+            banner = Adw.Banner(title=f'{DISPLAY_VERSION} · Canal de pruebas', revealed=True)
+            notices.add(banner)
+            updates.add(notices)
+        self.updates_group = UpdatesGroup(VERSION)
+        updates.add(self.updates_group)
+        dialog.add(updates)
+        if show_updates:
+            dialog.set_visible_page_name('updates')
         dialog.present()
 
     def on_preferences_closed(self, dialog):
@@ -758,7 +799,7 @@ class Encuentra(Adw.Application):
         # Return keyboard focus to the search field after closing settings.
         if self.window.get_visible():
             self.window.present()
-            GLib.idle_add(self.entry.grab_focus)
+            GLib.idle_add(self.focus_search)
         return False
 
     def select_folder(self, dialog, group):
@@ -767,6 +808,7 @@ class Encuentra(Adw.Application):
         chooser.select_folder(dialog, None, self.folder_selected, group)
 
     def folder_selected(self, chooser, result, group):
+        self.file_dialog = None
         try:
             folder = chooser.select_folder_finish(result)
             uri = folder.get_uri()
@@ -824,6 +866,40 @@ class Encuentra(Adw.Application):
         if not key or not Gtk.accelerator_valid(key, modifiers):
             raise ValueError('Combinación inválida. Elige otra.')
         return Gdk.keyval_to_lower(key), modifiers
+
+    def migrate_legacy_shortcut(self):
+        settings = self.shortcut_settings()
+        if settings is None:
+            return
+        schema = 'org.gnome.settings-daemon.plugins.media-keys.custom-keybinding'
+        paths = list(settings.get_strv('custom-keybindings'))
+        current = Gio.Settings.new_with_path(schema, self.SHORTCUT_PATH)
+        for path in tuple(paths):
+            shortcut = Gio.Settings.new_with_path(schema, path)
+            if shortcut.get_string('command').strip() != '/usr/bin/busca-ai --quick':
+                continue
+            binding = shortcut.get_string('binding')
+            if not binding:
+                continue
+            if path == self.SHORTCUT_PATH:
+                shortcut.set_string('command', '/usr/bin/encuentra')
+            elif self.SHORTCUT_PATH not in paths:
+                written = (current.set_string('name', 'Encuentra')
+                           and current.set_string('command', '/usr/bin/encuentra')
+                           and current.set_string('binding', binding))
+                if written:
+                    paths[paths.index(path)] = self.SHORTCUT_PATH
+            else:
+                try:
+                    duplicate = self.shortcut_pair(binding) == self.shortcut_pair(current.get_string('binding'))
+                except ValueError:
+                    continue
+                if duplicate:
+                    paths.remove(path)
+                else:
+                    shortcut.set_string('command', '/usr/bin/encuentra')
+        if paths != list(settings.get_strv('custom-keybindings')):
+            settings.set_strv('custom-keybindings', paths)
 
     def shortcut_conflict(self, accelerator):
         """Check custom and GNOME system keybindings before any write."""
@@ -914,34 +990,40 @@ class Encuentra(Adw.Application):
             status_row.set_subtitle(message)
 
     def poll_index(self):
+        if not self.retiring and self.window is not None and self.window.get_visible() and self.index_job is None:
+            self.index_job = self.pool.submit(self.index_summary)
+            self.index_job.add_done_callback(lambda future: GLib.idle_add(self.show_index_summary, future))
+        return GLib.SOURCE_CONTINUE
+
+    def show_index_summary(self, future):
+        self.index_job = None
         try:
-            lock_path = engine.DATA / 'scan.lock'
-            running = False
-            if lock_path.exists():
-                with lock_path.open('a') as lock:
-                    try:
-                        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                        fcntl.flock(lock, fcntl.LOCK_UN)
-                    except BlockingIOError:
-                        running = True
-            if running:
-                if self.scan_progress_path.exists():
-                    data = json.loads(self.scan_progress_path.read_text())
-                    current = data.get('done', 0)
-                    total = data.get('total', 0)
-                    folder = unquote(data.get('folder') or data.get('path') or '')
-                    self.index_status.set_text(f'Indexando: {current}/{total} carpetas raíz · {folder[-75:]} · {data.get("files", 0)} archivos')
-                else:
-                    self.index_status.set_text('Indexando… preparando análisis')
-            else:
-                with engine.database() as conn:
-                    count = conn.execute('SELECT COUNT(*) FROM files').fetchone()[0]
-                    rows = conn.execute('SELECT MAX(updated) FROM scans').fetchone()[0]
-                when = dt.datetime.fromtimestamp(rows).strftime('%d/%m/%Y %H:%M') if rows else 'sin indexación registrada'
-                self.index_status.set_text(f'Índice disponible · {count:,} elementos · Última actualización: {when}')
-        except Exception as exc:
-            self.index_status.set_text(f'Índice: no se pudo consultar el estado ({exc})')
-        return True
+            self.index_status.set_text(future.result())
+        except (OSError, ValueError, sqlite3.Error) as error:
+            self.index_status.set_text(f'Índice: no se pudo consultar el estado ({error})')
+        return GLib.SOURCE_REMOVE
+
+    def index_summary(self):
+        lock_path = engine.DATA / 'scan.lock'
+        if lock_path.exists():
+            with lock_path.open() as lock:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    if self.scan_progress_path.exists():
+                        data = json.loads(self.scan_progress_path.read_text())
+                        folder = unquote(data.get('folder') or data.get('path') or '')
+                        return (f'Indexando: {data.get("done", 0)}/{data.get("total", 0)} carpetas raíz · '
+                                f'{folder[-75:]} · {data.get("files", 0)} archivos')
+                    return 'Indexando… preparando análisis'
+        database = engine.DATA / 'files.db'
+        if not database.is_file():
+            return 'Sin indexación registrada'
+        with sqlite3.connect(database.as_uri() + '?mode=ro', uri=True, timeout=0.5) as conn:
+            count = conn.execute('SELECT COUNT(*) FROM files').fetchone()[0]
+            newest = conn.execute('SELECT MAX(updated) FROM scans').fetchone()[0]
+        when = dt.datetime.fromtimestamp(newest).strftime('%d/%m/%Y %H:%M') if newest else 'sin indexación registrada'
+        return f'Índice disponible · {count:,} elementos · Última actualización: {when}'
 
     def refresh(self):
         try:
@@ -960,6 +1042,8 @@ def write_progress(done, total, path, folder, files):
     tmp.replace(target)
 
 def main():
+    if os.geteuid() == 0:
+        return 1
     # The GUI and every index worker hold a shared lock for their lifetime.
     try:
         lock = APP_LOCK.open()
@@ -983,7 +1067,10 @@ def main():
         # Replace the process after closing the GTK connection and releasing
         # the lock. The waiting process cannot block the privileged updater.
         client = str(Path(__file__).with_name('update_client.py'))
-        os.execv(sys.executable, [sys.executable, client, '--resume-background'])
+        args = [sys.executable, client, '--resume-background']
+        if app.resume_updates:
+            args.append('--updates')
+        os.execv(sys.executable, args)
     return result
 
 

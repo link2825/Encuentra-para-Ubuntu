@@ -18,10 +18,12 @@ chmod 755 "$stage/package"/DEBIAN/postinst "$stage/package"/DEBIAN/prerm \
     "$stage/package"/usr/lib/encuentra/encuentra-update
 version=$(sed -n 's/^Version: //p' packaging/DEBIAN/control)
 dpkg --validate-version "$version"
+/usr/bin/python3 scripts/release-notes control "$version" >> "$stage/package/DEBIAN/control"
+/usr/bin/python3 scripts/release-notes markdown "$version" > "$output/RELEASE-NOTES.md"
 printf '%s\n' "$version" > "$stage/package/usr/lib/encuentra/VERSION"
 chmod 644 "$stage/package/usr/lib/encuentra/VERSION"
 name="encuentra_$(printf '%s' "$version" | tr '~' '-')_all.deb"
-SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct -- packaging build-deb.sh)}
+SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct -- packaging build-deb.sh scripts/release-notes)}
 export SOURCE_DATE_EPOCH
 find "$stage/package" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
 dpkg-deb --root-owner-group --build "$stage/package" "$output/$name"

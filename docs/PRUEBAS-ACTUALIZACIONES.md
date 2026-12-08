@@ -1,5 +1,35 @@
 # Pruebas de actualizaciones de Encuentra
 
+## 0.8.13~test1, rediseño del actualizador
+
+El 7 de diciembre de 2026 se probó el paquete en Ubuntu 26.04.1, APT 3.2.1, systemd 259 y GNOME Shell 50.1/Wayland. La VM usó un archivo HTTPS firmado separado, con certificado restringido al laboratorio. Ofrecía un `0.8.13~test2` fabricado solo para el ejercicio en el canal `testing`.
+
+| Área | Evidencia ejecutada |
+| --- | --- |
+| Consulta manual | El proceso sin privilegios leyó las notas, el tamaño, la fecha y la versión candidata desde el índice APT firmado. También devolvió `current` al consultar un canal estable de laboratorio sin candidata. |
+| Firma y canales | La suite rechazó una firma inválida, un índice de novedades modificado, un paquete manipulado y metadatos expirados. Verificó el rechazo de versiones inferiores, la exclusión de compilaciones preliminares en estable y la ausencia de notas en versiones históricas. |
+| Instalación manual | El temporizador estaba inactivo. Polkit denegó el intento inicial. Para el ciclo autorizado se usó temporalmente una regla de Polkit limitada a la acción de Encuentra y al usuario sintético de la VM. La ventana GTK descargó el paquete, Encuentra cedió su bloqueo y reapareció con otra identidad de proceso y la versión nueva. La instalación finalizó a las 16:17:25 en Cancún. |
+| Cancelación | Se canceló con 65 536 de 410 996 bytes descargados. Se conservaron la versión anterior y el mismo PID de la aplicación. |
+| Instalación automática | El temporizador inició la unidad real a las 16:17:30. El proceso obtuvo el paquete y aguardó un bloqueo compartido de 12 segundos que representaba trabajo protegido. Tras liberarse el bloqueo, instaló a las 16:17:41 y el proceso gráfico volvió a ejecutarse sin interacción. |
+| Notificaciones | GNOME recibió el aviso nativo tras confirmar la ejecución de la versión nueva. El monitor mostró una llamada original más su reenvío interno y el historial registró una sola entrega. |
+| Recuperación automática | Un paquete firmado de laboratorio falló con código 42 en `postinst`. Después de un intento de configurar únicamente Encuentra, el instalador restauró el DEB anterior que había autenticado y dejó `0.8.13~test1` configurado. |
+| Conservación de datos | SQLite y la configuración conservaron sus sumas SHA-256 en las instalaciones y la recuperación. Se comprobó instalación limpia, purga, migración y reversión desde `0.8.12~test1` y `0.8.12-1` en raíces temporales de dpkg. |
+| GTK y atajos | Xvfb cubrió el título dinámico de prueba, la migración del atajo heredado, el atajo de otra aplicación intacto, la búsqueda local, la selección y deselección, el menú, el panel, el tamaño y el mecanismo cooperativo de cierre. |
+| Compilación | Dos compilaciones dieron un DEB idéntico. El paquete es `encuentra_0.8.13-test1_all.deb`, versión interna `0.8.13~test1`, arquitectura `all`. |
+| Canal público | La firma pública se verificó. En estable permanecían `0.8.10-2` y `0.8.12-1`. En Link28 seguía instalado `0.8.12~test1`, con `0.8.12-1` en estado `deferred`. |
+
+Pasaron 15 pruebas de la suite APT y notificaciones. La primera ejecución señaló expectativas antiguas sobre la clasificación de errores, la confirmación de arranque, el bloqueo de comprobación y el formato del título. Se adaptaron las regresiones y la repetición pasó. La evidencia separa paquetes reales y fixtures de laboratorio. La regla temporal de Polkit permitió probar el instalador desde GTK en la sesión Wayland sin consola física. La aprobación con el diálogo interactivo de escritorio todavía requiere una sesión normal de Link28.
+
+### Causa de la saturación gráfica
+
+El código anterior devolvía a `GLib.idle_add` el resultado de `Gtk.Widget.grab_focus()`. GTK devuelve verdadero si el foco ya está colocado, por lo que GLib volvía a despachar el callback. La regresión de GTK confirmó que el nuevo callback lo retira explícitamente. La VM registró un tick de CPU sobre seis segundos con Configuración visible, con 100 ticks por segundo y 232 700 KiB de RSS. Es una medición breve en Wayland virtual. El PID histórico de Link28 ya no existía y no se pudo inspeccionar su pila. [Gtk.Widget.grab_focus](https://docs.gtk.org/gtk4/method.Widget.grab_focus.html) · [GLib.idle_add](https://docs.gtk.org/glib/func.idle_add.html).
+
+### Pendientes de aceptación
+
+Falta pulsar físicamente Ctrl + Espacio y validar la autenticación interactiva real de Polkit en la sesión normal de Link28. La prueba de regresión de este rediseño cubrió búsquedas locales y el bloqueo de una operación de indexación. El montaje SMB/GVfs real corresponde a la evidencia anterior de 0.8.12. Quedan por ejecutar pruebas prolongadas del residente, una pérdida brusca de energía durante la instalación y casos de disco físicamente lleno en la VM. La clasificación de falta de espacio y tiempo agotado sí pasó en la suite.
+
+## Evidencia anterior de 0.8.12
+
 ## Validación de 0.8.12 estable
 
 Ejecutada el 7 de diciembre de 2026 en una VM KVM con Ubuntu 26.04.1, systemd, APT 3.2.1 y GNOME Shell 50.1/Wayland. Hora de Cancún (UTC−05:00).
@@ -64,3 +94,11 @@ fakeroot /usr/bin/python3 -B tests/apt-transaction.py /ruta/al/encuentra_0.8.11-
 ```
 
 La suite firmada usa una clave de prueba de un día y necesita sockets locales de GnuPG. La prueba de interfaz necesita Xvfb, D-Bus y el esquema de atajos de GNOME. La migración usa `fakeroot` y solo escribe en una raíz temporal. La prueba de APT requiere además OpenSSL y acceso a HTTPS de bucle local.
+
+## Preparación de TEST2
+
+La rama local `desarrollo/0.8.13-test2` incorpora un aviso en Configuración → Actualizaciones con el texto «0.8.13 TEST2 · Prueba de actualización manual». El título también muestra `0.8.13 TEST2`. Dos compilaciones generaron el mismo paquete con SHA‑256 `096047995c2947decddc99d6f970d4075c1b2f01d58ba1c81c1899e6256615f3`. Las notas se generaron desde `CHANGELOG.md`.
+
+El archivo de laboratorio conserva TEST1 y TEST2 en `testing`. Se verificaron las firmas y los hashes. El cliente de TEST1 seleccionó y descargó TEST2 a través de HTTPS con la confianza TLS limitada a la comprobación aislada. La suite `stable` del archivo de laboratorio quedó vacía. El archivo sirve para validar TEST2 y conservar la reversión a TEST1.
+
+El DEB definitivo de TEST2 se instaló además en una VM con GNOME/Wayland mediante la ventana de actualización manual de TEST1 y con el temporizador inactivo. Se verificó el título, el nuevo aviso visible y la conservación de SQLite y configuración. Los registros están en `dist/evidencia-test2-vm.txt`.

@@ -10,9 +10,17 @@ Encuentra incorpora la sección **Configuración → Actualizaciones** en Ubuntu
 | Frecuencia | 24 horas | Equipo |
 | Canal | Estable | Equipo |
 
-Los cambios del equipo y las acciones manuales requieren autenticación de administrador con Polkit. La frecuencia se cuenta desde la última comprobación. El temporizador evalúa cada minuto si toca consultar o reintentar una instalación pendiente. **Buscar actualizaciones** solicita una comprobación fuera del horario y **Actualizar ahora** confirma la versión candidata. En TEST1, cualquier instancia residente conserva el bloqueo durante toda su vida. Para la primera migración usa **Salir de Encuentra** cuando se detecte la actualización y el indexador haya terminado. El temporizador reintenta la instalación pendiente. En 0.8.12 estable el residente sale de forma cooperativa cuando sus ventanas están ocultas y no quedan búsquedas ni trabajos en curso. El indexador conserva su propio bloqueo. Tras concluir la operación, el residente vuelve a iniciarse en segundo plano con los archivos instalados. El identificador de aplicación de GTK conserva una sola instancia activa por sesión.
+## Actualizador de 0.8.13 TEST1
 
-La comprobación se ejecuta en segundo plano. El notificador se inicia al entrar a GNOME y usa el servicio de escritorio de la sesión. Registra en el perfil del usuario la última versión notificada y el incidente activo. Si acabas de instalar el paquete en una sesión ya iniciada, el notificador entra en funcionamiento en el siguiente inicio de sesión.
+**Buscar actualizaciones** usa APT en un directorio temporal de la sesión. Muestra el resultado de inmediato al terminar la consulta y permite cancelarla. El diálogo de versión disponible incluye la versión, el tamaño del DEB, la fecha de publicación cuando figura en el índice firmado y las novedades de las versiones intermedias. **Historial de versiones** consulta el canal que esté configurado. Las notas se muestran como texto y solo abren enlaces de GitHub del proyecto.
+
+**Actualizar ahora** arranca una ventana independiente en tu sesión. Polkit autoriza el instalador del sistema. APT comprueba de nuevo el repositorio y descarga exactamente la candidata elegida. La barra usa los bytes escritos por APT y el tamaño firmado del DEB. Durante las fases sin una medida fiable usa un indicador indeterminado.
+
+Una vez verificado el DEB, el instalador espera a que termine la actividad protegida y pide a las ventanas de Encuentra que se retiren. El proceso de progreso sigue vivo durante el cierre. El instalador instala inmediatamente al adquirir el bloqueo exclusivo. Guarda el resultado y Encuentra vuelve a iniciarse en la sesión del usuario. Cuando el usuario inicia la instalación desde Configuración, **Actualizaciones** vuelve a abrirse. La confirmación se muestra después de comprobar la versión instalada y el nuevo proceso.
+
+El temporizador dedicado sigue comprobando cada 24 horas por defecto. Si se autoriza la instalación automática, systemd ejecuta el mismo instalador con la política guardada. Si siguen activas una búsqueda, una consulta de metadatos o una indexación, espera y puede reintentar en el siguiente ciclo. El residente inactivo y las ventanas abiertas en reposo ceden el bloqueo. Si la instalación automática está desactivada, el aviso de disponibilidad ofrece abrir las novedades. Las notificaciones se pueden desactivar por usuario. Las opciones del equipo siguen protegidas por Polkit.
+
+Si falla la descarga o la comprobación criptográfica, Encuentra conserva la versión instalada y el proceso principal sigue abierto. Si dpkg deja el paquete nuevo pendiente de configurar, el instalador intenta configurar solo ese paquete. Si vuelve a fallar y el repositorio conserva el DEB anterior autenticado, restaura esa versión. Para una transacción que siga pendiente consulta `dpkg --audit` y sigue el procedimiento de recuperación.
 
 ## Instalación inicial en una máquina de pruebas
 
@@ -76,7 +84,7 @@ Con Encuentra instalado, configura una vez el origen estable. El comando comprue
 
 El archivo de preferencias del equipo está en `/var/lib/encuentra-updates/policy.json`. El estado y las fechas se conservan en `/var/lib/encuentra-updates/status.json`. Las preferencias y el historial de notificación pertenecen al usuario y usan `$XDG_STATE_HOME/encuentra` o `~/.local/state/encuentra`.
 
-## Prueba temporal en Link28 con autorización previa
+## Procedimiento histórico de laboratorio para la transición de 0.8.12
 
 Usa el repositorio firmado de laboratorio publicado en bucle local. Su URL en Link28 es `https://127.0.0.1:42213`. La prueba requerirá renovar la clave y el certificado efímeros si vencen. En una VM QEMU con red de usuario, el host se alcanza como `10.0.2.2`. Consulta las [pruebas del laboratorio](PRUEBAS-ACTUALIZACIONES.md).
 
@@ -93,7 +101,7 @@ Archivos y cambios exactos propuestos para Link28:
 
 Antes de aplicar, comprueba que los archivos de destino siguen ausentes o respalda sus valores anteriores. Verifica la configuración TLS y la firma del origen y deja que el temporizador inicie el servicio. El intervalo de 60 segundos corresponde a la activación de la unidad y a los reintentos de una actualización pendiente. La primera comprobación vence inmediatamente cuando TEST1 carece de una comprobación previa. La preferencia de 24 horas queda intacta. [Temporizadores de systemd 259](https://freedesktop.org/software/systemd/man/259/systemd.timer.html) · [Autenticación de repositorios APT](https://manpages.debian.org/unstable/apt/apt-secure.8.en.html).
 
-Cuando TEST1 avise de la nueva versión, espera a que termine la indexación y usa **Salir de Encuentra**. Confirma por el diario y Configuración que el temporizador instaló `0.8.12-1`. Vuelve a abrir Encuentra o ejecuta `/usr/bin/encuentra --background` en tu sesión. Para cerrar la prueba, detén el temporizador de Encuentra, retira solo los dos archivos `90-laboratorio.conf` y los archivos de fuente, clave y certificado de laboratorio, ejecuta `systemctl daemon-reload` y detén el servidor HTTPS local. Si existía una configuración anterior, restáurala y restablece el estado original del temporizador. La preferencia de comprobación seguirá en 24 horas.
+En la versión **0.8.12~test1**, espera a que termine la indexación y usa **Salir de Encuentra** cuando avise de la nueva versión. A partir del rediseño esta intervención se realiza de forma cooperativa. Confirma por el diario y Configuración que el temporizador instaló `0.8.12-1`. Vuelve a abrir Encuentra o ejecuta `/usr/bin/encuentra --background` en tu sesión. Para cerrar la prueba, detén el temporizador de Encuentra, retira solo los dos archivos `90-laboratorio.conf` y los archivos de fuente, clave y certificado de laboratorio, ejecuta `systemctl daemon-reload` y detén el servidor HTTPS local. Si existía una configuración anterior, restáurala y restablece el estado original del temporizador. La preferencia de comprobación seguirá en 24 horas.
 
 ## Recuperación de TEST1
 
@@ -114,3 +122,24 @@ Cuando TEST1 avise de la nueva versión, espera a que termine la indexación y u
 ```
 
 El parámetro de descenso solo se aplica a la recuperación manual. Si dpkg dejó una transacción incompleta, revisa `sudo dpkg --audit` antes de reintentar la instalación. Conserva los datos actuales salvo que una comprobación confirme que requieren restauración. Para retirar Encuentra, APT elimina las unidades, la política Polkit, el notificador y el lanzador. La purga también quita el estado del actualizador. El archivo de bloqueo efímero de `/run` se limpia al reiniciar. La configuración y el anillo APT aprovisionados por un administrador se gestionan por separado.
+
+
+## Recuperación de 0.8.13 TEST1 en una VM
+
+Conserva el DEB anterior y la copia de los datos que ya tienes. Cierra la sesión de pruebas o deja terminar los procesos de Encuentra. Pausa el temporizador y diagnostica dpkg antes de reinstalar el paquete anterior verificado.
+
+```bash
+(
+  set -e
+  printf '%s\n' '========== INICIO DEL RESULTADO =========='
+  trap 'printf "%s\n" "========== FIN DEL RESULTADO =========="' EXIT
+  sudo systemctl stop encuentra-update.timer
+  sudo dpkg --audit
+  printf '%s  %s\n' a91f5ba4d39d672a80bba33d0d68942999c9a3ad6b0b9d34dccbbeb1d2fe5d9c \
+    encuentra_0.8.12-1_all.deb | sha256sum --check
+  sudo apt install --allow-downgrades ./encuentra_0.8.12-1_all.deb
+  dpkg-query -W -f='${Version}\n' encuentra
+)
+```
+
+Esta operación de recuperación solo cambia los archivos del paquete. Los datos de usuario permanecen en `~/.local/share/busca-ai/`.

@@ -7,6 +7,11 @@ if (( $# < 3 )); then
     printf '%s\n' 'Uso: publish-apt DIRECTORIO_NUEVO HUELLA_GPG PAQUETE.deb [...]' >&2
     exit 2
 fi
+publisher=$(cd "$(dirname "$0")" && pwd)
+metadata=${APT_RELEASE_METADATA:-}
+if [[ -n $metadata ]]; then
+    metadata=$(realpath "$metadata")
+fi
 output=$1
 fingerprint=${2^^}
 shift 2
@@ -51,6 +56,9 @@ done
         index="$release/main/binary-all"
         mkdir -p "$index"
         "${APT_FTPARCHIVE:-apt-ftparchive}" packages "pool/$channel" > "$index/Packages"
+        if [[ -n $metadata ]]; then
+            /usr/bin/python3 "$publisher/release-notes" index "$index/Packages" "$metadata"
+        fi
         gzip -n -c "$index/Packages" > "$index/Packages.gz"
         valid_until=$(date -Ru -d '+7 days')
         {

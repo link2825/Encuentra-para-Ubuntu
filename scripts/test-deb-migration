@@ -3,11 +3,14 @@ set -eu
 printf '%s\n' '========== INICIO DEL RESULTADO =========='
 trap 'printf "%s\n" "========== FIN DEL RESULTADO =========="' EXIT
 if [ "$#" -ne 2 ]; then
-    printf '%s\n' 'Uso: test-deb-migration PAQUETE_TEST4 PAQUETE_TEST1' >&2
+    printf '%s\n' 'Uso: test-deb-migration PAQUETE_ANTERIOR PAQUETE_NUEVO' >&2
     exit 2
 fi
-test "$(dpkg-deb -f "$1" Version)" = '0.8.11~test4'
-test "$(dpkg-deb -f "$2" Version)" = '0.8.12~test1'
+test "$(dpkg-deb -f "$1" Package)" = encuentra
+test "$(dpkg-deb -f "$2" Package)" = encuentra
+previous=$(dpkg-deb -f "$1" Version)
+candidate=$(dpkg-deb -f "$2" Version)
+dpkg --compare-versions "$candidate" gt "$previous"
 work=$(mktemp -d)
 trap 'rm -r "$work"; printf "%s\n" "========== FIN DEL RESULTADO =========="' EXIT
 root="$work/root"
@@ -33,18 +36,18 @@ installed() {
     dpkg-query --admindir="$root/var/lib/dpkg" -W -f='${db:Status-Status} ${Version}\n' encuentra
 }
 isolated_dpkg --install "$2"
-test "$(installed)" = 'installed 0.8.12~test1'
+test "$(installed)" = "installed $candidate"
 test -f "$root/run/encuentra-updates/application.lock"
 isolated_dpkg --purge encuentra
 test ! -e "$root/usr/lib/encuentra/encuentra-update"
 isolated_dpkg --install "$1"
-test "$(installed)" = 'installed 0.8.11~test4'
+test "$(installed)" = "installed $previous"
 isolated_dpkg --install "$2"
-test "$(installed)" = 'installed 0.8.12~test1'
+test "$(installed)" = "installed $candidate"
 test "$(find "$root/usr/share/applications" -name '*.desktop' | wc -l)" -eq 1
 sha256sum -c "$work/original"
 isolated_dpkg --install "$1"
-test "$(installed)" = 'installed 0.8.11~test4'
-test ! -e "$root/usr/lib/encuentra/encuentra-update"
+test "$(installed)" = "installed $previous"
 sha256sum -c "$work/original"
-printf '%s\n' 'Instalación limpia, actualización TEST4, lanzador único, purga y reversión verificadas.'
+printf 'Instalación limpia, actualización %s → %s, lanzador único, purga y reversión verificadas.\n' \
+    "$previous" "$candidate"

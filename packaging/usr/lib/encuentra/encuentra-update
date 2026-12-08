@@ -2,12 +2,16 @@
 """Administrative entry point for the dedicated Encuentra APT source."""
 
 import argparse
+from contextlib import contextmanager
 import fcntl
+import hashlib
 from functools import cmp_to_key
 import json
 import os
 from pathlib import Path
 import re
+import select
+import signal
 import subprocess
 import sys
 import tempfile
@@ -19,6 +23,9 @@ STATE = Path('/var/lib/encuentra-updates')
 CONFIG = Path('/etc/encuentra/updates.json')
 KEYRING = Path('/usr/share/keyrings/encuentra-archive-keyring.gpg')
 APP_LOCK = Path('/run/encuentra-updates/application.lock')
+CHECK_LOCK = APP_LOCK.with_name('check.lock')
+APT_ENV = {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL': 'C',
+           'DEBIAN_FRONTEND': 'noninteractive'}
 GUI = b'/usr/lib/encuentra/gui_gtk4.py'
 HOURS = (6, 12, 24, 48, 168)
 DEFAULTS = {'automatic_check': True, 'automatic_install': True, 'hours': 24}
@@ -48,27 +55,37 @@ def save_json(path, value):
             temporary.unlink(missing_ok=True)
 
 
-def run(*command, apt_config=None):
-    environment = {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL': 'C',
-                   'DEBIAN_FRONTEND': 'noninteractive', 'HOME': '/root'}
+def run(*command, apt_config=None, cwd=None):
+    environment = APT_ENV.copy()
     if apt_config is not None:
         environment['APT_CONFIG'] = str(apt_config)
-    return subprocess.run(
-        command, capture_output=True, text=True, errors='replace',
-        env=environment,
-    )
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          text=True, errors='replace', env=environment, cwd=cwd) as process:
+        try:
+            output, error = process.communicate(timeout=90 if 'update' in command else None)
+        except (subprocess.TimeoutExpired, UpdateError):
+            process.terminate()
+            process.wait()
+            raise
+        return subprocess.CompletedProcess(command, process.returncode, output, error)
 
 
 def apt_failure(result, stage):
     output = result.stdout + result.stderr
     print(output, file=sys.stderr)
-    if re.search(r'NO_PUBKEY|BADSIG|signatures?|not signed|sqv|Hash Sum mismatch', output, re.I):
+    if re.search(r'NO_PUBKEY|BADSIG|EXPKEYSIG|not signed|signature|sqv|expired', output, re.I):
         return 'signature'
+    if re.search(r'Hash Sum mismatch|Unexpected size|File has unexpected size', output, re.I):
+        return 'verification'
     if re.search(r'Could not get lock|Unable to acquire.*lock|is another process using it', output, re.I):
         return 'apt_busy'
     if re.search(r'Could not resolve|Temporary failure resolving|Network is unreachable', output, re.I):
         return 'offline'
-    return 'repository' if stage == 'repository' else 'installation_error'
+    if re.search(r'timed out|Timeout', output, re.I):
+        return 'timeout'
+    if re.search(r'No space left|not enough free space', output, re.I):
+        return 'space'
+    return {'repository': 'repository', 'download': 'download_error'}.get(stage, 'installation_error')
 
 
 def allowed_version(version, channel):
@@ -98,6 +115,7 @@ def apt_options(workdir, uri, channel, keyring):
         'Dir::Etc::preferences': '/dev/null',
         'Dir::Etc::preferencesparts': empty,
         'Dir::State::lists': workdir / 'lists',
+        'Dir::State::extended_states': workdir / 'extended_states',
         'Dir::Cache::archives': workdir / 'archives',
         'Dir::Cache::pkgcache': '',
         'Dir::Cache::srcpkgcache': '',
@@ -125,22 +143,123 @@ def apt_options(workdir, uri, channel, keyring):
     return config
 
 
-def available_version(options, installed, channel):
+def release_data(record):
+    version = record['Version']
+    try:
+        notes = json.loads(record.get('X-Encuentra-Notes', '{}'))
+        if not isinstance(notes, dict) or notes.get('version') != version:
+            notes = {}
+    except (TypeError, ValueError):
+        notes = {}
+    sections = []
+    supplied = notes.get('sections')
+    if isinstance(supplied, list):
+        for section in supplied[:7]:
+            if not isinstance(section, dict):
+                continue
+            title, items = section.get('title'), section.get('items')
+            if isinstance(title, str) and isinstance(items, list):
+                sections.append({'title': title[:100],
+                                 'items': [item[:3000] for item in items[:100] if isinstance(item, str)]})
+    published = record.get('X-Encuentra-Published', '')
+    return {
+        'version': version,
+        'size': int(record['Size']) if record.get('Size', '').isdigit() else 0,
+        'sha256': record.get('SHA256', ''),
+        'notes': sections,
+        'published': published,
+        'release': record.get('X-Encuentra-Release', ''),
+    }
+
+
+def catalog(options, channel):
     result = run('/usr/bin/apt-get', 'update', apt_config=options)
     if result.returncode:
         raise UpdateError(apt_failure(result, 'repository'))
-    # Read package names and versions from the authenticated archive alone.
     cache = ('/usr/bin/apt-cache', '-o', 'Dir::State::status=/dev/null')
     names = run(*cache, 'pkgnames', apt_config=options)
     if names.returncode or set(names.stdout.splitlines()) - {'encuentra'}:
         raise UpdateError('repository')
-    if 'encuentra' not in names.stdout.splitlines():
-        return ''
+    if not names.stdout.strip():
+        return []
     records = run(*cache, 'show', 'encuentra', apt_config=options)
     if records.returncode:
         raise UpdateError('repository')
-    versions = re.findall(r'^Version: (\S+)$', records.stdout, re.M)
-    return newer_version(versions, installed, channel)
+    entries = {}
+    for paragraph in records.stdout.strip().split('\n\n'):
+        record = apt_pkg.TagSection(paragraph + '\n')
+        version = record.get('Version', '')
+        if record.get('Package') != 'encuentra' or record.get('Architecture') != 'all':
+            raise UpdateError('verification')
+        if allowed_version(version, channel):
+            data = release_data(record)
+            if version in entries and entries[version] != data:
+                raise UpdateError('verification')
+            entries[version] = data
+    return sorted(entries.values(), key=cmp_to_key(
+        lambda left, right: apt_pkg.version_compare(right['version'], left['version'])))
+
+
+def available_version(options, installed, channel):
+    return newer_version([entry['version'] for entry in catalog(options, channel)], installed, channel)
+
+
+def repository():
+    try:
+        config = read_json(CONFIG)
+    except (OSError, ValueError):
+        config = {}
+    if not isinstance(config, dict):
+        config = {}
+    channel, uri = config.get('channel', 'stable'), config.get('uri', '')
+    if (channel not in ('stable', 'testing') or not isinstance(uri, str)
+            or not re.fullmatch(r'https://[A-Za-z0-9.-]+(?::[0-9]+)?(?:/[A-Za-z0-9._/-]*)?', uri)
+            or not KEYRING.is_file()):
+        raise UpdateError('unconfigured')
+    return uri, channel
+
+
+@contextmanager
+def check_lock():
+    with CHECK_LOCK.open() as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise UpdateError('busy') from error
+        yield
+
+
+def inspect(options, installed, channel):
+    with check_lock():
+        history = catalog(options, channel)
+    selected = next((entry for entry in history
+                     if apt_pkg.version_compare(entry['version'], installed) > 0), None)
+    return history, selected
+
+
+def probe():
+    def interrupt(*_):
+        raise UpdateError('cancelled')
+
+    signal.signal(signal.SIGTERM, interrupt)
+    state = {'checked': int(time.time())}
+    try:
+        uri, channel = repository()
+        installed = installed_version()
+        state.update(installed=installed, channel=channel)
+        with tempfile.TemporaryDirectory(prefix='encuentra-probe-') as folder:
+            options = apt_options(Path(folder), uri, channel, KEYRING)
+            history, selected = inspect(options, installed, channel)
+        state.update(status='available' if selected else 'current',
+                     available=selected['version'] if selected else '', releases=history)
+    except UpdateError as error:
+        state['status'] = str(error)
+    except subprocess.TimeoutExpired:
+        state['status'] = 'timeout'
+    except (OSError, ValueError):
+        state['status'] = 'repository'
+    print(json.dumps(state), flush=True)
+    return 0
 
 
 def installed_version():
@@ -163,10 +282,75 @@ def older_instance_running():
     return False
 
 
-def upgrade(options, candidate, record):
-    selection = f'encuentra={candidate}'
-    install = ('/usr/bin/apt-get', '--only-upgrade', '--no-remove',
-               '--no-install-recommends', 'install', selection)
+def cancel_requested():
+    if select.select([sys.stdin], [], [], 0)[0]:
+        # EOF also cancels before the package transaction has started.
+        raise UpdateError('cancelled')
+
+
+def download(install, options, selected, record, cancel):
+    archives = options.parent / 'archives'
+    environment = APT_ENV | {'APT_CONFIG': str(options)}
+    args = [*install, '--assume-yes', '--download-only']
+    with tempfile.TemporaryFile() as output:
+        process = subprocess.Popen(args, stdout=output, stderr=output, env=environment)
+        try:
+            deadline = time.monotonic() + 600
+            while process.poll() is None:
+                cancel()
+                if time.monotonic() >= deadline:
+                    raise UpdateError('timeout')
+                partial = next((archives / 'partial').glob('encuentra_*_all.deb'), None)
+                try:
+                    amount = min(partial.stat().st_size, selected['size']) if partial else 0
+                except FileNotFoundError:
+                    amount = 0
+                record('downloading', downloaded=amount, total=selected['size'])
+                time.sleep(0.25)
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                process.wait()
+        if process.returncode:
+            output.seek(0)
+            result = subprocess.CompletedProcess(args, process.returncode, '',
+                                                 output.read().decode(errors='replace'))
+            raise UpdateError(apt_failure(result, 'download'))
+    record('verifying', downloaded=selected['size'], total=selected['size'])
+    cancel()
+    verify_archive(archives, selected)
+
+
+def verify_archive(directory, selected):
+    archive = next(directory.glob('encuentra_*_all.deb'), None)
+    if archive is None or archive.stat().st_size != selected['size']:
+        raise UpdateError('verification')
+    with archive.open('rb') as package:
+        if hashlib.file_digest(package, 'sha256').hexdigest() != selected['sha256']:
+            raise UpdateError('verification')
+    for field, expected in (('Package', 'encuentra'), ('Version', selected['version']), ('Architecture', 'all')):
+        field_value = run('/usr/bin/dpkg-deb', '-f', str(archive), field)
+        if field_value.returncode or field_value.stdout.strip() != expected:
+            raise UpdateError('verification')
+    return archive
+
+
+def prepare_recovery(options, previous):
+    if previous is None or not previous['size'] or not re.fullmatch(r'[0-9a-f]{64}', previous['sha256']):
+        return None
+    directory = options.parent / 'recovery'
+    directory.mkdir(mode=0o755)
+    result = run('/usr/bin/apt-get', 'download', f"encuentra={previous['version']}",
+                 apt_config=options, cwd=directory)
+    if result.returncode:
+        return None
+    try:
+        return verify_archive(directory, previous)
+    except UpdateError:
+        return None
+
+
+def check_install_plan(install, options):
     audit = run('/usr/bin/dpkg', '--audit')
     if audit.returncode or audit.stdout.strip():
         raise UpdateError('installation_error')
@@ -176,14 +360,58 @@ def upgrade(options, candidate, record):
     operations = re.findall(r'^(Inst|Conf|Remv|Purg) (\S+)', plan.stdout, re.M)
     if operations != [('Inst', 'encuentra'), ('Conf', 'encuentra')]:
         raise UpdateError('installation_error')
-    record('downloading')
-    result = run(*install, '--assume-yes', '--download-only', apt_config=options)
-    if result.returncode:
-        raise UpdateError(apt_failure(result, 'install'))
+
+
+def recover_candidate(candidate, previous, recovery, record):
+    def pending_candidate():
+        result = run('/usr/bin/dpkg-query', '-W', '-f=${db:Status-Status} ${Version}', 'encuentra')
+        return result.stdout in {f'unpacked {candidate}', f'half-configured {candidate}'}
+
+    if not pending_candidate():
+        return False
+    record('recovering')
+    if run('/usr/bin/dpkg', '--configure', 'encuentra').returncode == 0:
+        return True
+    # Restore exactly the previously installed version, and only if APT
+    # supplied and authenticated that same archive before the transaction.
+    if recovery and pending_candidate():
+        result = run('/usr/bin/dpkg', '--install', str(recovery))
+        if result.returncode == 0 and installed_version() == previous['version']:
+            raise UpdateError('recovered')
+    return False
+
+
+def upgrade(options, candidate, record, *, selected=None, previous=None, before_install=None, cancel=lambda: None):
+    install = ('/usr/bin/apt-get', '--only-upgrade', '--no-remove',
+               '--no-install-recommends', 'install', f'encuentra={candidate}')
+    check_install_plan(install, options)
+    recovery = None
+    if selected is not None:
+        if not selected['size'] or not re.fullmatch(r'[0-9a-f]{64}', selected['sha256']):
+            raise UpdateError('verification')
+        record('downloading', downloaded=0, total=selected['size'])
+        download(install, options, selected, record, cancel)
+        if previous:
+            record('preparing')
+            recovery = prepare_recovery(options, previous)
+            cancel()
+    else:
+        record('downloading')
+        result = run(*install, '--assume-yes', '--download-only', apt_config=options)
+        if result.returncode:
+            raise UpdateError(apt_failure(result, 'install'))
+    if before_install:
+        before_install()
+        check_install_plan(install, options)
+        cancel()
     record('installing')
     result = run(*install, '--assume-yes', '--no-download', apt_config=options)
     if result.returncode:
-        raise UpdateError(apt_failure(result, 'install'))
+        error = apt_failure(result, 'install')
+        if selected is None or error == 'apt_busy' or not recover_candidate(candidate, previous, recovery, record):
+            raise UpdateError(error)
+    if selected:
+        record('verifying_install')
     if installed_version() != candidate:
         raise UpdateError('installation_error')
 
@@ -203,108 +431,114 @@ def is_due(now, last, hours):
     return now < last or now - last >= hours * 3600
 
 
+def installation_window(lock, record, cancel, wait_seconds):
+    record('closing', verified=True)
+    deadline = time.monotonic() + wait_seconds
+    while not app_is_idle(lock):
+        if time.monotonic() >= deadline:
+            raise UpdateError('deferred')
+        cancel()
+        time.sleep(0.25)
+
+
 def update(args, policy, state):
-    def record(status):
-        state['status'] = status
+    def record(status, **progress):
+        current = {'status': status, **progress}
+        if all(state.get(key) == value for key, value in current.items()) and status == 'downloading':
+            return
+        state.update(current)
         save_json(STATE / 'status.json', state)
 
-    try:
-        config = read_json(CONFIG)
-    except (OSError, ValueError):
-        config = {}
-    if not isinstance(config, dict):
-        config = {}
-    channel = config.get('channel', 'stable')
-    uri = config.get('uri', '')
-    state.update(channel=channel, configured=False)
-    if (channel not in ('stable', 'testing')
-            or not isinstance(uri, str)
-            or not re.fullmatch(r'https://[A-Za-z0-9.-]+(?::[0-9]+)?(?:/[A-Za-z0-9._/-]*)?', uri)
-            or not KEYRING.is_file()):
-        state.update(available='', pending='', pending_manual=False)
-        record('unconfigured')
-        return
-    state['configured'] = True
-    now = int(time.time())
-    manual = args.command == 'check'
+    immediate = args.command == 'install'
+    manual_check = args.command == 'check'
     request = args.command == 'request'
+    cancel = cancel_requested if immediate else lambda: None
     automatic = policy['automatic_check'] and policy['automatic_install']
     pending = state.get('pending') if state.get('pending_manual') or automatic else ''
+    now = int(time.time())
     due = policy['automatic_check'] and is_due(now, state.get('checked', 0), policy['hours'])
-
-    if not manual and not request and not due and not pending:
+    if not (immediate or manual_check or request or due or pending):
         if not policy['automatic_check'] and state.get('status') != 'disabled':
             state['pending'] = ''
             record('disabled')
         return
 
-    with APP_LOCK.open() as app_lock:
-        if not (manual or request or due):
-            if not app_is_idle(app_lock):
-                return
-            fcntl.flock(app_lock, fcntl.LOCK_UN)
-
-        try:
-            installed = installed_version()
-            state.update(installed=installed, available='', checked=now)
-            record('checking')
-            with tempfile.TemporaryDirectory(dir=STATE, prefix='apt-') as path:
-                options = apt_options(Path(path), uri, channel, KEYRING)
-                candidate = available_version(options, installed, channel)
-                state['available'] = candidate
-                if request and candidate != args.version:
-                    state['pending'] = ''
-                    record('available' if candidate else 'current')
-                    raise UpdateError('changed')
-                if not candidate:
-                    state.update(pending='', pending_manual=False)
-                    record('current')
-                    return
-                pending_manual = request or bool(
-                    state.get('pending_manual') and pending == candidate)
-                state.update(pending=candidate if pending_manual or automatic else '',
-                             pending_manual=pending_manual)
-                can_install = (not manual and not request and state['pending']
-                               and app_is_idle(app_lock))
-                if not can_install:
-                    record('deferred' if state['pending'] else 'available')
-                    return
-                upgrade(options, candidate, record)
-                state.update(installed=candidate, available='', pending='',
-                             pending_manual=False, updated=int(time.time()))
-                record('complete')
-        except OSError as error:
-            print(error, file=sys.stderr)
-            state.update(pending='', pending_manual=False)
-            record('installation_error')
-        except UpdateError as error:
-            code = str(error)
-            if code == 'changed':
-                raise
-            # A lock collision can be retried, as long as the selected version
-            # is still authenticated at the time of the next attempt.
-            if code != 'apt_busy':
+    try:
+        uri, channel = repository()
+        installed = installed_version()
+        state.update(installed=installed, channel=channel, configured=True, checked=now, available='',
+                     manual=immediate, operation=getattr(args, 'operation', ''), previous=installed, verified=False, downloaded=0, total=0)
+        record('checking')
+        with tempfile.TemporaryDirectory(dir=STATE, prefix='apt-') as path:
+            options = apt_options(Path(path), uri, channel, KEYRING)
+            history, selected = inspect(options, installed, channel)
+            cancel()
+            candidate = selected['version'] if selected else ''
+            state.update(available=candidate, releases=history)
+            if (immediate or request) and candidate != args.version:
+                raise UpdateError('changed')
+            if selected is None:
                 state.update(pending='', pending_manual=False)
-            record(code)
+                record('current')
+                return
+            pending_manual = request or bool(pending == candidate and state.get('pending_manual'))
+            installing = immediate or (not manual_check and not request and (automatic or pending_manual))
+            state.update(pending=candidate if installing or pending_manual else '',
+                         pending_manual=pending_manual)
+            if not installing:
+                record('deferred' if pending_manual else 'available')
+                return
+            with APP_LOCK.open() as lock:
+                before = lambda: installation_window(lock, record, cancel, 600 if immediate else 55)
+                previous = next((entry for entry in history if entry['version'] == installed), None)
+                upgrade(options, candidate, record, selected=selected, previous=previous,
+                        before_install=before, cancel=cancel)
+                state.update(installed=candidate, available='', pending='', pending_manual=False,
+                             updated=int(time.time()))
+                record('complete')
+    except subprocess.TimeoutExpired:
+        state.update(pending='', pending_manual=False)
+        record('timeout')
+    except (OSError, ValueError) as error:
+        print(error, file=sys.stderr)
+        state.update(pending='', pending_manual=False)
+        record('installation_error')
+    except UpdateError as error:
+        code = str(error)
+        if immediate or code not in ('apt_busy', 'deferred', 'busy'):
+            state.update(pending='', pending_manual=False)
+        record(code)
+
+
+def operation_id(value):
+    if not re.fullmatch(r'[a-f0-9]{32}', value):
+        raise argparse.ArgumentTypeError('invalid operation identifier')
+    return value
 
 
 def main():
-    if os.getuid() != 0:
-        return 1
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest='command', required=True)
-    for action in ('tick', 'check'):
+    for action in ('tick', 'check', 'probe'):
         commands.add_parser(action)
-    request = commands.add_parser('request')
-    request.add_argument('version')
+    for action in ('request', 'install'):
+        action_parser = commands.add_parser(action)
+        action_parser.add_argument('version')
+    action_parser.add_argument('--operation', default='', type=operation_id)
     policy_cmd = commands.add_parser('policy')
     policy_cmd.add_argument('automatic_check', choices=('on', 'off'))
     policy_cmd.add_argument('automatic_install', choices=('on', 'off'))
     policy_cmd.add_argument('hours', type=int, choices=HOURS)
     args = parser.parse_args()
-    STATE.mkdir(mode=0o755, exist_ok=True)
     apt_pkg.init_system()
+    if args.command == 'probe':
+        return probe()
+    if os.getuid() != 0:
+        return 1
+    STATE.mkdir(mode=0o755, exist_ok=True)
+    STATE.chmod(0o755)
     with (STATE / 'worker.lock').open('a') as lock:
+        os.fchmod(lock.fileno(), 0o644)
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
@@ -327,10 +561,9 @@ def main():
                 state['status'] = 'available' if state.get('available') else 'current'
             save_json(STATE / 'status.json', state)
         else:
-            try:
-                update(args, policy, state)
-            except UpdateError:
-                return 2
+            update(args, policy, state)
+            if args.command == 'install':
+                return 0 if state.get('status') == 'complete' else 2
     return 0
 
 

@@ -1,5 +1,59 @@
 # Historial de versiones
 
+## 0.8.13-1
+
+### Nuevas funcionalidades
+
+- Consulta de actualizaciones sin contraseña y notas de lanzamiento autenticadas por el canal APT.
+- Instalación manual con progreso y reapertura de Configuración. La instalación programada puede completarse en segundo plano si está habilitada.
+
+### Mejoras
+
+- Diálogo de novedades más amplio, desplazamiento para notas largas y confirmación después de las novedades.
+- Versión siempre visible en Configuración. Las compilaciones de prueba se muestran con nombres como «0.8.13 TEST3».
+- El residente espera a que terminen las operaciones activas, se vuelve a ejecutar y confirma su versión antes del aviso de finalización.
+
+### Correcciones de errores
+
+- Corregida la repetición del callback de foco que mantenía ocupada la CPU.
+- Si falla la configuración del paquete, el actualizador intenta recuperar la versión anterior cuando el canal conserva su DEB autenticado.
+
+## 0.8.13~test3
+
+### Mejoras
+
+- El diálogo de actualización tiene más espacio y permite desplazarse por todas las novedades.
+- La pregunta de confirmación aparece después de las notas de lanzamiento.
+- La versión permanece visible en el encabezado de Configuración.
+- La interfaz presenta las versiones de prueba como «0.8.13 TEST3». APT conserva su formato Debian.
+
+### Validación
+
+- Compilación del canal de pruebas para comprobar la instalación automática y el reinicio del residente.
+
+## 0.8.13~test2
+
+### Mejoras
+
+- La página Actualizaciones muestra un aviso visible con la compilación instalada para identificar el salto a TEST2 tras la actualización manual.
+
+## 0.8.13~test1
+
+### Nuevas funcionalidades
+
+- Consulta manual de actualizaciones sin contraseña con un resultado visible.
+- Historial y novedades del canal a partir de los metadatos firmados de APT.
+
+### Mejoras
+
+- Instalación manual inmediata con una ventana de progreso independiente y reapertura de Configuración.
+- El residente espera las búsquedas e indexaciones antes de ceder el bloqueo para actualizar.
+
+### Correcciones de errores
+
+- El foco de la búsqueda deja de reprogramar indefinidamente el callback de GTK.
+- Migración de los atajos heredados de busca-ai sin tocar atajos ajenos.
+
 ## 0.8.12 — estable (`0.8.12-1` en Debian)
 
 - Configuración obtiene su título de la misma versión que usa el paquete Debian. El panel de actualizaciones conserva la versión Debian completa.

@@ -1,0 +1,107 @@
+#!/usr/bin/python3
+"""Generate release notes and augment the signed APT package index."""
+import argparse
+from datetime import datetime
+import json
+from pathlib import Path
+import re
+import sys
+
+SECTIONS = ('Nuevas funcionalidades', 'Mejoras', 'Correcciones de errores',
+            'Mejoras de rendimiento', 'Mejoras de seguridad', 'Cambios importantes',
+            'Problemas conocidos')
+
+
+def read_notes(changelog, version):
+    headings = re.split(r'^## ', changelog.read_text(), flags=re.M)[1:]
+    upstream = re.sub(r'-\d+$', '', version)
+    for heading in headings:
+        title, _, body = heading.partition('\n')
+        if title.split()[0].strip('`') in {version, upstream}:
+            break
+    else:
+        return {'version': version, 'sections': []}
+    entries = {}
+    section = 'Cambios importantes'
+    for line in body.splitlines():
+        if line.startswith('### '):
+            name = line[4:].strip()
+            section = name if name in SECTIONS else 'Cambios importantes'
+        elif line.startswith('- '):
+            item = line[2:].replace('`', '').strip()
+            if item:
+                entries.setdefault(section, []).append(item)
+    return {'version': version, 'sections': [
+        {'title': name, 'items': entries[name]} for name in SECTIONS if entries.get(name)
+    ]}
+
+
+def control_line(name, value):
+    if any(character in value for character in '\r\n'):
+        raise ValueError(f'Invalid field {name}')
+    return f'{name}: {value}'
+
+
+def augment(index, metadata_dir):
+    paragraphs = []
+    for paragraph in index.read_text().strip().split('\n\n'):
+        if not paragraph:
+            continue
+        version = re.search(r'^Version: (\S+)$', paragraph, re.M)[1]
+        if not re.fullmatch(r'[A-Za-z0-9.~+-]+', version):
+            raise ValueError('Invalid version')
+        metadata_path = metadata_dir / f'{version}.json'
+        if metadata_path.is_file():
+            extra = json.loads(metadata_path.read_text())
+            if extra['version'] != version:
+                raise ValueError('Release metadata version mismatch')
+            if extra.get('published'):
+                date = datetime.fromisoformat(extra['published']).isoformat(timespec='seconds')
+                paragraph += '\n' + control_line('X-Encuentra-Published', date)
+            if extra.get('url'):
+                if not re.fullmatch(r'https://github\.com/link2825/Encuentra-para-Ubuntu/releases/tag/[A-Za-z0-9._~-]+',
+                                    extra['url']):
+                    raise ValueError('Invalid release URL')
+                paragraph += '\n' + control_line('X-Encuentra-Release', extra['url'])
+            if not re.search(r'^X-Encuentra-Notes:', paragraph, re.M) and extra.get('sections'):
+                note = {key: extra[key] for key in ('version', 'sections')}
+                paragraph += '\n' + control_line('X-Encuentra-Notes', json.dumps(note, ensure_ascii=False))
+        paragraphs.append(paragraph)
+    index.write_text('\n\n'.join(paragraphs) + ('\n\n' if paragraphs else ''))
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    commands = parser.add_subparsers(dest='format', required=True)
+    for name in ('control', 'markdown', 'metadata'):
+        command = commands.add_parser(name)
+        command.add_argument('version')
+        command.add_argument('--changelog', type=Path, default=Path('CHANGELOG.md'))
+        if name == 'metadata':
+            command.add_argument('--release', type=Path, required=True)
+    index = commands.add_parser('index')
+    index.add_argument('index', type=Path)
+    index.add_argument('metadata', type=Path)
+    args = parser.parse_args()
+    if args.format == 'index':
+        augment(args.index, args.metadata)
+        return
+    release = read_notes(args.changelog, args.version)
+    if args.format == 'metadata':
+        info = json.loads(args.release.read_text())
+        release.update(published=info['publishedAt'], url=info['url'])
+        print(json.dumps(release, ensure_ascii=False))
+    elif not release['sections']:
+        raise SystemExit(f'Faltan notas en CHANGELOG.md para {args.version}')
+    elif args.format == 'control':
+        print(control_line('X-Encuentra-Notes', json.dumps(release, ensure_ascii=False)))
+    else:
+        print(f'# Encuentra {args.version}')
+        for section in release['sections']:
+            print(f"\n## {section['title']}\n")
+            for item in section['items']:
+                print(f'- {item}')
+
+
+if __name__ == '__main__':
+    main()

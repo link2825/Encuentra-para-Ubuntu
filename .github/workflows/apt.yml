@@ -63,13 +63,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          mkdir retained
+          mkdir retained release-metadata
           while read -r tag asset hash; do
             [[ -z $tag || $tag == \#* ]] && continue
             [[ $tag =~ ^[A-Za-z0-9._/-]+$ && $asset =~ ^encuentra_[A-Za-z0-9.~+-]+_all\.deb$ && $hash =~ ^[a-f0-9]{64}$ ]]
             [[ ! -e retained/$asset ]]
             gh release download --repo "$GITHUB_REPOSITORY" --dir retained --pattern "$asset" -- "$tag"
             printf '%s  %s\n' "$hash" "retained/$asset" | sha256sum -c
+            version=$(dpkg-deb -f "retained/$asset" Version)
+            [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+([-~][A-Za-z0-9]+)?$ ]]
+            gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json publishedAt,url > release.json
+            gh api "repos/$GITHUB_REPOSITORY/contents/CHANGELOG.md?ref=$tag" --jq .content |
+              base64 -d > release-changelog.md
+            scripts/release-notes metadata "$version" --changelog release-changelog.md \
+              --release release.json > "release-metadata/$version.json"
           done < apt/retained.tsv
       - name: Sign and verify
         env:
@@ -84,7 +91,7 @@ jobs:
           trap 'gpgconf --kill gpg-agent; rm -r "$GNUPGHOME"' EXIT
           printf '%s' "$APT_SIGNING_KEY" | gpg --batch --import
           unset APT_SIGNING_KEY
-          scripts/publish-apt site "$APT_SIGNING_FINGERPRINT" "${packages[@]}"
+          APT_RELEASE_METADATA="$PWD/release-metadata" scripts/publish-apt site "$APT_SIGNING_FINGERPRINT" "${packages[@]}"
           install -m 644 apt/index.html site/index.html
       - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
         with:

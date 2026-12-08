@@ -38,7 +38,9 @@ class UnitTests(unittest.TestCase):
             ('E: Could not get lock /var/lib/dpkg/lock-frontend', 'apt_busy'),
             ('Could not resolve archive.example', 'offline'),
             ('404 Not Found', 'repository'),
-            ('Hash Sum mismatch', 'signature'),
+            ('Hash Sum mismatch', 'verification'),
+            ('Connection timed out', 'timeout'),
+            ('No space left on device', 'space'),
         ):
             with patch('sys.stderr'):
                 self.assertEqual(updater.apt_failure(SimpleNamespace(stdout='', stderr=output),
@@ -55,7 +57,7 @@ class UnitTests(unittest.TestCase):
             config.write_text('{"uri":"https://updates.example","channel":"stable"}')
             tick = SimpleNamespace(command='tick')
             with patch.multiple(updater, STATE=state, CONFIG=config, KEYRING=keyring, APP_LOCK=lockfile), \
-                    patch.object(updater, 'available_version', return_value='0.8.12') as check, \
+                    patch.object(updater, 'inspect', return_value=([], {'version': '0.8.12'})) as check, \
                     patch.object(updater, 'installed_version', return_value='0.8.11~test4'), \
                     patch.object(updater, 'older_instance_running', return_value=False), \
                     patch.object(updater, 'upgrade') as upgrade:
@@ -69,15 +71,27 @@ class UnitTests(unittest.TestCase):
                 self.assertEqual(status['status'], 'available')
                 upgrade.assert_not_called()
                 status = {}
-                with lockfile.open() as app:
+                def simulated_download(options, candidate, record, **actions):
+                    actions['before_install']()
+
+                upgrade.side_effect = simulated_download
+                with lockfile.open() as app, patch.object(updater, 'time') as clock:
                     fcntl.flock(app, fcntl.LOCK_SH)
+                    clock.time.return_value = 200000
+                    clock.monotonic.side_effect = [0, 56]
                     updater.update(tick, updater.DEFAULTS, status)
                     self.assertEqual(status['status'], 'deferred')
-                    updater.update(tick, updater.DEFAULTS, status)
-                    upgrade.assert_not_called()
-                with self.assertRaisesRegex(updater.UpdateError, 'changed'):
-                    updater.update(SimpleNamespace(command='request', version='0.8.11'),
-                                   updater.DEFAULTS, status)
+                    self.assertTrue(status['verified'])
+                updater.update(SimpleNamespace(command='request', version='0.8.11'),
+                               updater.DEFAULTS, status)
+                self.assertEqual(status['status'], 'changed')
+
+    def test_probe_dispatch_never_needs_root(self):
+        with patch.object(updater.os, 'getuid', return_value=1000), \
+                patch('sys.argv', ['encuentra-update', 'probe']), \
+                patch.object(updater, 'probe', return_value=0) as probe:
+            self.assertEqual(updater.main(), 0)
+            probe.assert_called_once()
 
     def test_concurrent_worker_is_refused(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -128,9 +142,19 @@ class AptTests(unittest.TestCase):
             subprocess.run(['dpkg-deb', '--root-owner-group', '--build', build.parent, output], check=True,
                            capture_output=True)
             packages.append(output)
+        metadata = cls.root / 'metadata'
+        metadata.mkdir()
+        version = '0.8.12-1'
+        (metadata / f'{version}.json').write_text(json.dumps({
+            'version': version, 'published': '2026-12-07T09:00:00Z',
+            'url': 'https://github.com/link2825/Encuentra-para-Ubuntu/releases/tag/v0.8.12',
+            'sections': [{'title': 'Mejoras', 'items': ['Novedad firmada']}],
+        }))
         cls.archive = cls.root / 'repository'
+        cls.fingerprint = fingerprint
         publish = subprocess.run([ROOT / 'scripts/publish-apt', cls.archive, fingerprint, *packages],
-                                 env=cls.env, text=True, capture_output=True)
+                                 env=cls.env | {'APT_RELEASE_METADATA': str(metadata)},
+                                 text=True, capture_output=True)
         if publish.returncode:
             raise AssertionError(publish.stdout + publish.stderr)
         cls.keyring = cls.archive / 'encuentra-archive-keyring.gpg'
@@ -145,6 +169,41 @@ class AptTests(unittest.TestCase):
         self.assertEqual(updater.available_version(self.options('stable'), '0.8.13', 'stable'), '')
         self.assertEqual(updater.available_version(self.options('testing'), '0.8.12-1', 'testing'),
                          '0.8.20~test1')
+
+    def test_authenticated_release_notes_and_missing_history(self):
+        stable = updater.catalog(self.options('stable'), 'stable')
+        self.assertEqual([entry['version'] for entry in stable], ['0.8.12-1', '0.8.10-2'])
+        self.assertEqual(stable[0]['notes'][0]['items'], ['Novedad firmada'])
+        self.assertGreater(stable[0]['size'], 0)
+        self.assertEqual(stable[0]['published'], '2026-12-07T09:00:00+00:00')
+        self.assertEqual(stable[1]['notes'], [])
+        self.assertEqual(updater.catalog(self.options('testing'), 'testing')[0]['notes'], [])
+
+    def test_expired_metadata(self):
+        bad = self.root / 'expired'
+        shutil.copytree(self.archive, bad)
+        release = bad / 'dists/stable/Release'
+        lines = release.read_text().splitlines()
+        lines[0] = 'Valid-Until: Mon, 01 Jan 2001 00:00:00 +0000'
+        release.write_text('\n'.join(lines) + '\n')
+        subprocess.run(['gpg', '--batch', '--yes', '--local-user', self.fingerprint,
+                        '--clearsign', '--output', release.with_name('InRelease'), release],
+                       env=self.env, capture_output=True, check=True)
+        with self.assertRaisesRegex(updater.UpdateError, 'signature'):
+            updater.catalog(self.options('stable', bad), 'stable')
+
+    def test_manipulated_notes_index(self):
+        import gzip
+        bad = self.root / 'manipulated-notes'
+        shutil.copytree(self.archive, bad)
+        package_index = bad / 'dists/stable/main/binary-all/Packages'
+        source = package_index.read_bytes()
+        replacement = source.replace(b'Novedad firmada', b'Novedad alterada')
+        self.assertNotEqual(source, replacement)
+        package_index.write_bytes(replacement)
+        package_index.with_suffix('.gz').write_bytes(gzip.compress(replacement))
+        with self.assertRaisesRegex(updater.UpdateError, 'verification'):
+            updater.catalog(self.options('stable', bad), 'stable')
 
     def test_invalid_signature(self):
         bad = self.root / 'broken-signature'

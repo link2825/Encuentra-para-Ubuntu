@@ -1,5 +1,5 @@
 Package: encuentra
-Version: 0.8.12-1
+Version: 0.8.13-1
 Architecture: all
 Maintainer: Encuentra
 Depends: python3 (>= 3.10), python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1, apt (>= 3.2), python3-apt, pkexec, libnotify-bin, systemd, init-system-helpers

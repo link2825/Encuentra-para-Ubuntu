@@ -30,6 +30,10 @@ Para una instalación nueva, descarga el DEB y `SHA256SUMS` del [Release 0.8.12]
 )
 ```
 
+## Desarrollo de 0.8.13 TEST1
+
+La rama de pruebas incorpora la consulta de actualizaciones sin contraseña, novedades autenticadas e instalación inmediata con reapertura de Configuración. Consulta [los cambios](CHANGELOG.md), [la guía del actualizador](docs/ACTUALIZACIONES.md) y [las pruebas de laboratorio](docs/PRUEBAS-ACTUALIZACIONES.md). El canal estable conserva la versión publicada.
+
 ## Uso
 
 - Abre Encuentra desde el menú de aplicaciones o mediante el atajo configurado.
