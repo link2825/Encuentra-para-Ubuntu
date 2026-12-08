@@ -33,6 +33,11 @@ with patch.object(app, 'hold') as hold:
     assert app.window is None
 
 app.activate()
+help_dialog = app.search_help()
+assert help_dialog.get_visible() and help_dialog.get_title() == 'Búsqueda inteligente'
+assert any(isinstance(item, Gtk.Label) and 'documentos word enero' in item.get_label()
+           for item in app._walk(help_dialog))
+help_dialog.close()
 app.preferences(show_updates=True)
 assert app.preferences_dialog.get_visible()
 assert app.preferences_dialog.get_title() == f'Configuración de Encuentra — {gui_gtk4.DISPLAY_VERSION}'
@@ -42,6 +47,16 @@ if '~test' in gui_gtk4.VERSION:
     assert banner.get_revealed()
     assert gui_gtk4.DISPLAY_VERSION in banner.get_title()
 assert app.focus_search() == GLib.SOURCE_REMOVE
+smart = folder / 'plantilla.docm'
+smart.touch()
+with engine.database() as conn:
+    conn.execute('INSERT INTO files VALUES(?,?,?,?,?,?)',
+                 (str(folder), str(smart), smart.name, smart.name, 'docm',
+                  gui_gtk4.dt.datetime(gui_gtk4.dt.date.today().year, 1, 10).timestamp()))
+rows, summary, more = app.lookup('documentos word enero', True)
+assert rows[0][0] == str(smart)
+assert 'Word · Enero' in summary and 'Todas las ubicaciones' in summary and not more
+
 group = next(widget for widget in app._walk(app.preferences_dialog)
              if isinstance(widget, UpdatesGroup))
 assert group.status_rows['installed'].get_subtitle() == gui_gtk4.DISPLAY_VERSION

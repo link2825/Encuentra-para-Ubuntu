@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""Compare old and new engines over identical synthetic indexes."""
+import csv
+import datetime as dt
+import json
+import os
+from pathlib import Path
+import resource
+import shutil
+import sqlite3
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+
+
+def fixture(path, count):
+    with sqlite3.connect(path) as conn:
+        conn.executescript("""
+            CREATE TABLE files(root TEXT,path TEXT,name TEXT,norm TEXT,ext TEXT,modified REAL);
+            CREATE UNIQUE INDEX files_root_path ON files(root,path);
+            CREATE INDEX files_date ON files(modified DESC);
+        """)
+        suffixes = ('docx', 'pdf', 'flac', 'txt', 'jpg', 'mp4', 'ods', 'csv')
+        def rows():
+            for index in range(count):
+                ext = suffixes[index % len(suffixes)]
+                root = 'smb://synthetic.invalid/fixtures' if index % 4 == 1 else '/synthetic/fixtures'
+                name = f'{"factura" if index % 47 == 0 else "muestra"}-{index:06d}.{ext}'
+                modified = dt.datetime(2026, index % 12 + 1, index % 27 + 1).timestamp()
+                yield root, f'{root}/{name}', name, name, ext, modified
+        conn.executemany('INSERT INTO files VALUES (?,?,?,?,?,?)', rows())
+
+
+def worker(source, data, edition):
+    sys.path.insert(0, source)
+    os.environ['XDG_DATA_HOME'] = data
+    import engine
+    from contextlib import nullcontext
+    smart = edition == 'TEST1'
+    config = {'hide_technical': False}
+    cases = ('factura', 'pdf', 'word') + (('documentos word enero 2026', 'pdf en el nas', 'nombres duplicados') if smart else ())
+    measurements = []
+    for text in cases:
+        filters = engine.interpret(text)[0] if smart else engine.local_filters(text)
+        opened = engine.database()
+        with opened if smart else nullcontext(opened) as conn:
+            engine.search(conn, config, filters, 100)
+            clock, cpu = [], []
+            for _ in range(9):
+                start, start_cpu = time.perf_counter(), time.process_time()
+                result = engine.search(conn, config, filters, 100)
+                clock.append((time.perf_counter() - start) * 1000)
+                cpu.append((time.process_time() - start_cpu) * 1000)
+        if not smart:
+            opened.close()
+        measurements.append([edition, text, len(result), round(statistics.median(clock), 3),
+                             round(sorted(clock)[-1], 3), round(statistics.median(cpu), 3),
+                             round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 3)])
+    print(json.dumps(measurements))
+
+
+def measure(previous, current, count):
+    with tempfile.TemporaryDirectory() as temporary:
+        work = Path(temporary)
+        original = work / 'synthetic.db'
+        fixture(original, count)
+        writer = csv.writer(sys.stdout, lineterminator='\n')
+        writer.writerow(('engine', 'query', 'returned', 'wall_p50_ms', 'wall_max_ms', 'cpu_p50_ms', 'peak_rss_mib'))
+        for source, edition in ((previous, '0.8.13-1'), (current, 'TEST1')):
+            profile = work / edition
+            data = profile / 'busca-ai'
+            data.mkdir(parents=True)
+            shutil.copyfile(original, data / 'files.db')
+            raw = subprocess.check_output([sys.executable, __file__, '--worker', source, str(profile), edition], text=True)
+            writer.writerows(json.loads(raw))
+
+
+if sys.argv[1] == '--worker':
+    worker(*sys.argv[2:])
+else:
+    measure(str(Path(sys.argv[1]).resolve()),
+            str(Path(__file__).resolve().parents[1] / 'packaging/usr/lib/encuentra'), int(sys.argv[2]))

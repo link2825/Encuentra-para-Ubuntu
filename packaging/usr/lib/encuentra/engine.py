@@ -10,6 +10,10 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from urllib.parse import unquote
 
+import search_index
+import search_metadata
+import smart_search
+
 DATA = Path(os.environ.get('XDG_DATA_HOME', str(Path.home()/'.local/share'))) / 'busca-ai'
 CONFIG = DATA/'config.json'
 FOLDER_EXT = '/folder'
@@ -49,6 +53,7 @@ def database():
         CREATE UNIQUE INDEX IF NOT EXISTS files_root_path ON files(root,path);
         CREATE INDEX IF NOT EXISTS files_date ON files(modified DESC);
         CREATE TABLE IF NOT EXISTS scans(root TEXT PRIMARY KEY,updated REAL,status TEXT);''')
+        search_metadata.initialize(conn)
         yield conn
 
 
@@ -71,13 +76,17 @@ def local_filters(query,today=None):
     return terms,sorted(set(extensions)),start,end
 
 def interpret(query,model=''):
-    return local_filters(query),'Reglas en español'
+    result = smart_search.parse(query)
+    return result, result.summary
 
 def technical_file(path,ext):
     p=unquote(path).replace('\\','/').casefold()
     return any(x in p.split('/') for x in ('.local','__pycache__','.cache','.git')) or p.startswith(('/usr/','/etc/','/proc/','/sys/','/dev/','/var/'))
 
-def search(conn,config,filters,limit=100,offset=0,order='name',kind='all'):
+def search(conn, config, filters, limit=100, offset=0, order='name', kind='all', *,
+           notices=None, cancelled=None):
+    if isinstance(filters, smart_search.Query):
+        return search_index.search(conn, config, filters, limit, offset, technical_file, notices, cancelled)
     terms,extensions,begin,end=filters
     clauses=['1=1'];args=[]
     if kind=='files':clauses.append('ext<>?');args.append(FOLDER_EXT)
@@ -102,6 +111,7 @@ def scan(force=False,progress=None):
     from gi.repository import Gio
     import time
     DATA.mkdir(parents=True,exist_ok=True)
+    mounts = search_metadata.mount_points()
     with (DATA/'scan.lock').open('a') as lock:
         try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:return False
@@ -120,12 +130,14 @@ def scan(force=False,progress=None):
                         pending=[Gio.File.new_for_uri(base)]
                         while pending:
                             folder=pending.pop()
-                            enum=folder.enumerate_children('standard::name,standard::type,time::modified',Gio.FileQueryInfoFlags.NONE,None)
+                            enum=folder.enumerate_children('standard::name,standard::type,standard::size,standard::allocated-size,'
+                                'standard::is-symlink,time::modified,time::created,time::access,owner::user,unix::mode',Gio.FileQueryInfoFlags.NONE,None)
                             while info:=enum.next_file(None):
                                 child=folder.get_child(info.get_name());path=child.get_uri();isdir=info.get_file_type()==Gio.FileType.DIRECTORY
                                 name=info.get_name();mtime=info.get_modification_date_time();stamp=mtime.to_unix() if mtime else 0
                                 ext=FOLDER_EXT if isdir else Path(name).suffix.lower().lstrip('.')
                                 conn.execute('INSERT INTO files(root,path,name,norm,ext,modified) VALUES(?,?,?,?,?,?) ON CONFLICT(root,path) DO UPDATE SET name=excluded.name,norm=excluded.norm,ext=excluded.ext,modified=excluded.modified',(base,path,name,normalize(name),ext,stamp))
+                                conn.execute(search_metadata.WRITE_META, (base, path, *search_metadata.gio_attributes(info, isdir)))
                                 conn.execute('INSERT OR IGNORE INTO seen(path) VALUES(?)',(path,));count+=1
                                 if isdir:pending.append(child)
                                 if progress and count%200==0:progress(done,len(roots),base,path,count)
@@ -135,13 +147,19 @@ def scan(force=False,progress=None):
                             dirs[:]=[d for d in dirs if not d.startswith('.')]
                             for name,isdir in [(d,True) for d in dirs]+[(f,False) for f in files]:
                                 path=os.path.join(current,name)
-                                try:stamp=os.path.getmtime(path)
-                                except OSError:continue
+                                try:
+                                    stamp = os.path.getmtime(path)
+                                    attrs = search_metadata.local_attributes(
+                                        path, isdir, not search_metadata.nonlocal_mount(Path(path), mounts))
+                                except OSError:
+                                    continue
                                 ext=FOLDER_EXT if isdir else Path(name).suffix.lower().lstrip('.')
                                 conn.execute('INSERT INTO files(root,path,name,norm,ext,modified) VALUES(?,?,?,?,?,?) ON CONFLICT(root,path) DO UPDATE SET name=excluded.name,norm=excluded.norm,ext=excluded.ext,modified=excluded.modified',(base,path,name,normalize(name),ext,stamp))
+                                conn.execute(search_metadata.WRITE_META, (base, path, *attrs))
                                 conn.execute('INSERT OR IGNORE INTO seen(path) VALUES(?)',(path,));count+=1
                             if progress and count%200==0:progress(done,len(roots),base,current,count)
                     conn.execute('DELETE FROM files WHERE root=? AND path NOT IN (SELECT path FROM seen)',(base,))
+                    conn.execute('DELETE FROM file_meta WHERE root=? AND path NOT IN (SELECT path FROM seen)', (base,))
                     status='Actualizado'
                 except (OSError,Exception) as exc:
                     status='Parcial: '+str(exc)[:160]

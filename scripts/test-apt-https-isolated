@@ -1,0 +1,33 @@
+#!/bin/sh
+set -eu
+printf '%s\n' '========== INICIO DEL RESULTADO =========='
+trap 'printf "%s\n" "========== FIN DEL RESULTADO =========="' EXIT
+if [ "$#" -ne 2 ]; then
+    printf '%s\n' 'Uso: test-apt-https-isolated PAQUETE_ANTERIOR PAQUETE_CANDIDATO' >&2
+    exit 2
+fi
+stable=$(realpath "$1")
+candidate=$(realpath "$2")
+archive_generator=$(realpath "${APT_FTPARCHIVE:-$(command -v apt-ftparchive)}")
+cd "$(dirname "$0")/.."
+fixture=$(mktemp -d)
+trap 'rm -r "$fixture"; printf "%s\n" "========== FIN DEL RESULTADO =========="' EXIT
+printf '127.0.0.1 localhost\n' > "$fixture/hosts"
+printf 'root:x:0:0:root:/tmp/home:/bin/sh\n' > "$fixture/passwd"
+printf 'root:x:0:\n' > "$fixture/group"
+printf 'hosts: files dns\n' > "$fixture/nsswitch.conf"
+bwrap --unshare-all --uid 0 --gid 0 --die-with-parent --new-session --clearenv \
+    --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
+    --symlink usr/sbin /sbin --tmpfs /etc --ro-bind "$fixture/hosts" /etc/hosts \
+    --ro-bind "$fixture/passwd" /etc/passwd --ro-bind "$fixture/group" /etc/group \
+    --ro-bind "$fixture/nsswitch.conf" /etc/nsswitch.conf --ro-bind /etc/alternatives /etc/alternatives \
+    --ro-bind /etc/ssl/openssl.cnf /etc/ssl/openssl.cnf \
+    --proc /proc --dev /dev --tmpfs /tmp --tmpfs /run --ro-bind "$PWD" /project --chdir /project \
+    --ro-bind "$stable" /stable.deb --ro-bind "$candidate" /candidate.deb \
+    --ro-bind "$archive_generator" /deps/apt-ftparchive --setenv PATH /usr/bin:/bin:/usr/sbin \
+    --setenv HOME /tmp/home --setenv APT_FTPARCHIVE /deps/apt-ftparchive \
+    -- /usr/bin/timeout 45s /usr/bin/sh -ec '
+        mkdir -m 700 /tmp/home
+        mkdir -p /etc/apt/apt.conf.d
+        exec /usr/bin/python3 -B tests/apt-transaction.py /stable.deb /candidate.deb
+    '

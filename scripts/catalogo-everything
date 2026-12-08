@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""Build the compatibility inventory from local snapshots of official references."""
+from collections import Counter
+from html import unescape
+import json
+from pathlib import Path
+import re
+import sys
+
+
+BASE = 'https://www.voidtools.com/support/everything/'
+SOURCES = {
+    **{name: BASE + name + '/' for name in ('searching', 'search_functions', 'search_modifiers', 'search_syntax', 'properties')},
+    'property-list': 'https://www.voidtools.com/forum/viewtopic.php?p=77206#p77206',
+}
+# Status values describe this branch. Identifiers without an entry remain pending.
+SPEC = {
+    'name': ('name', 'nombre', 'text', 'indexed', 'name:factura'),
+    'path': ('path', 'ruta', 'text', 'indexed', 'path:/documentos'),
+    'ext': ('ext', 'extension', 'extension-list', 'indexed', 'ext:docx;pdf'),
+    'size': ('size', 'tamaño', 'size', 'indexed', 'size:>2GB'),
+    'size-on-disk': ('allocated', 'espacio ocupado', 'size', 'indexed', 'size-on-disk:>1MiB'),
+    'allocation-size': ('allocated', 'espacio ocupado', 'size', 'indexed', 'size-on-disk:>1MiB'),
+    'date-modified': ('modified', 'fecha de modificación', 'date', 'indexed', 'dm:enero'),
+    'date-created': ('created', 'fecha de creación', 'date', 'indexed-optional', 'dc:today'),
+    'date-accessed': ('accessed', 'fecha de acceso', 'date', 'indexed-optional', 'da:today'),
+    'file-name-length': ('name_length', 'longitud del nombre', 'integer', 'indexed', 'file-name-length:>10'),
+    'parent': ('parent', 'carpeta superior', 'text', 'indexed', 'parent:/lab'),
+    'parent-path': ('parent', 'ruta superior', 'text', 'indexed', 'parent-path:/lab'),
+    'content': ('content', 'contenido', 'text', 'deferred', 'content:presupuesto'),
+    'artist': ('artist', 'artista', 'text', 'deferred', 'artist:Queen'),
+    'album': ('album', 'álbum', 'text', 'deferred', 'album:Live'),
+    'genre': ('genre', 'género', 'text', 'deferred', 'genre:Rock'),
+    'composer': ('composer', 'compositor', 'text', 'deferred', 'composer:Arriaga'),
+    'title': ('title', 'título', 'text', 'deferred', 'title:Guía'),
+    'author': ('author', 'autor', 'text', 'deferred', 'author:Autora'),
+    'subject': ('subject', 'asunto', 'text', 'deferred', 'subject:Presupuesto'),
+    'pages': ('pages', 'páginas', 'integer', 'deferred', 'pages:>=7'),
+    'word-count': ('words', 'palabras', 'integer', 'deferred', 'word-count:>500'),
+    'width': ('width', 'ancho', 'integer', 'deferred', 'width:>=3840'),
+    'height': ('height', 'alto', 'integer', 'deferred', 'height:>=2160'),
+    'length': ('duration', 'duración', 'duration', 'deferred', 'length:>10min'),
+    'dupe': ('duplicates', 'duplicados por nombre', 'none', 'indexed', 'dupe:'),
+    'name-dupe': ('duplicates', 'duplicados por nombre', 'none', 'indexed', 'name-dupe:'),
+    'empty': ('empty', 'vacío', 'none', 'indexed-optional', 'carpetas vacías'),
+    'file': ('kind', 'archivo', 'none', 'indexed', 'file:'),
+    'folder': ('kind', 'carpeta', 'none', 'indexed', 'folder:'),
+    'case': ('case', 'mayúsculas', 'modifier', 'indexed', 'case:Word'),
+    'nocase': ('nocase', 'ignorar mayúsculas', 'modifier', 'indexed', 'nocase:Word'),
+    'diacritics': ('accent', 'sensible a acentos', 'modifier', 'indexed', 'diacritics:café'),
+    'no-diacritics': ('noaccent', 'ignorar acentos', 'modifier', 'indexed', 'no-diacritics:café'),
+    'whole-word': ('word', 'palabra completa', 'modifier', 'indexed', 'whole-word:sol'),
+    'whole-filename': ('exact', 'nombre exacto', 'modifier', 'indexed', 'whole-filename:muestra.txt'),
+    'regex': ('regex', 'expresión regular', 'modifier', 'indexed-optional', 'regex:"^a"'),
+    'wildcards': ('glob', 'comodines', 'modifier', 'indexed', 'wildcards:*.pdf'),
+    'and': ('and', 'y', 'operator', 'indexed', 'pdf y factura'),
+    'or': ('or', 'o', 'operator', 'indexed', 'pdf o word'),
+    'not': ('not', 'excepto, sin, excluir', 'operator', 'indexed', 'fotos excepto png'),
+    'grouping': ('group', 'agrupación', 'operator', 'indexed', '(pdf o word) contrato'),
+    'quote': ('literal', 'comillas', 'operator', 'indexed', '"documentos word enero"'),
+}
+PARTIAL = {'size', 'dupe', 'name-dupe', 'content', 'artist', 'length', 'width', 'height', 'empty',
+           'date-created', 'date-accessed', 'size-on-disk', 'allocation-size', 'regex', 'grouping', 'or'}
+WIN_EXACT = {'ads', 'attributes', 'bitlocker', 'shell-property', 'si', 'shell', 'drive-type', 'desktop-ini',
+             'efs', 'zone-identifier', 'mft-record', 'file-reference', 'parent-file-reference', 'frn'}
+WIN_PREFIXES = ('ntfs-', 'refs-', 'usn-', 'windows-', 'alternate-data-stream', 'ntfs:', 'win32-', 'system-index')
+OPS = {'size': ['=', '!=', '<', '<=', '>', '>=', '..', 'unknown'],
+       'integer': ['=', '!=', '<', '<=', '>', '>=', '..', 'unknown'],
+       'date': ['=', '!=', '<', '<=', '>', '>=', '..', 'unknown'],
+       'duration': ['=', '!=', '<', '<=', '>', '>=', '..'],
+       'text': ['contains'], 'extension-list': ['in']}
+
+
+def entry(identifier, category, source, aliases=(), spec=None):
+    spec = spec or SPEC.get(identifier)
+    field, es, argument, availability, example = spec or (None, '', None, 'unverified', None)
+    status = 'compatible' if spec else 'pending'
+    if spec and (identifier in PARTIAL or availability == 'deferred'):
+        status = 'partial'
+    if not spec and (identifier in WIN_EXACT or identifier.startswith(WIN_PREFIXES)):
+        status = 'windows'
+        availability = 'windows-only'
+    return {
+        'id': identifier, 'kind': category, 'source': source,
+        'english': [identifier.replace('-', ' ')], 'spanish': es.split(', ') if es else [],
+        'synonyms': sorted(set(aliases)), 'singular': [], 'plural': [],
+        'abbreviations': [item for item in aliases if len(item) < 4],
+        'argument': argument, 'field': field, 'operators': OPS.get(argument, []),
+        'availability': availability, 'cost': {'deferred': 'bounded-file-read', 'indexed': 'sqlite',
+                                               'indexed-optional': 'sqlite'}.get(availability),
+        'status': status, 'examples': [example] if example else [],
+        'tests': ['tests/test_smart_search.py'] if example else [],
+    }
+
+
+def definitions(html, section, kind, doc):
+    content = html.split(f'id="{section}"', 1)[1]
+    pattern = r'<dt id="([^"]+)"[^>]*>(.*?)</dt>(.*?)(?=<dt id=|</dl>)'
+    for identifier, title, body in re.findall(pattern, content, re.S):
+        name = unescape(re.sub('<[^>]+>', '', title)).strip()
+        if not name.endswith(':'):
+            continue
+        # Alias identifiers at the end of a definition introduce the following item.
+        yield identifier, kind, SOURCES[doc] + '#' + identifier, body
+
+
+def build(paths):
+    functions = list(definitions(paths['search_functions'], 'all', 'function', 'search_functions'))
+    modifiers = list(definitions(paths['search_modifiers'], 'all', 'modifier', 'search_modifiers'))
+    result = []
+    for group in (functions, modifiers):
+        for index, (identifier, kind, source, body) in enumerate(group):
+            preceding = group[index-1][3] if index else ''
+            aliases = [alias for alias in re.findall(r'<span id="([^"]+)"></span>', preceding) if len(alias) > 1]
+            result.append(entry(identifier, kind, source, aliases))
+    syntax = paths['search_syntax']
+    macros = syntax.split('id="macros"', 1)[1].split('</table>', 1)[0]
+    macro_fields = {'doc': 'documents', 'image': 'image', 'video': 'video', 'audio': 'audio', 'zip': 'archive'}
+    for identifier in re.findall(r'<td class="wikinowrap">([a-z]+):</td>', macros):
+        spec = ((macro_fields[identifier], {'doc': 'documentos', 'image': 'imágenes', 'video': 'videos',
+                'audio': 'audio', 'zip': 'comprimidos'}[identifier], 'none', 'indexed', identifier + ':')
+                if identifier in macro_fields else None)
+        result.append(entry(identifier, 'macro', SOURCES['search_syntax']+'#macros', spec=spec))
+    for section in ('operators', 'wildcards', 'charentities', 'parts'):
+        block = re.split(r'<h2 |<h3 ', syntax.split(f'id="{section}"', 1)[1], maxsplit=1)[0]
+        identifiers = re.findall(r'<dt id="([^"]+)"', block)
+        identifiers += [unescape(re.sub('<[^>]*>', '', name)).strip()
+                        for name in re.findall(r'<td class="wikinowrap">(.*?)</td>', block, re.S)]
+        result.extend(entry(name, 'syntax', SOURCES['search_syntax']+'#'+section) for name in identifiers)
+    all_properties = paths['property-list'].split('<div id="all"></div>', 1)[1].split('<div id="', 1)[0]
+    for identifier in dict.fromkeys(re.findall(r'<span id="([^"]+)" style="font-size:130%">', all_properties)):
+        result.append(entry(identifier, 'property', SOURCES['property-list'].split('#')[0]+'#'+identifier))
+    temporal = paths['search_functions'].split('id="date_constants"', 1)[1].split('<h2 ', 1)[0]
+    constants = dict.fromkeys(identifier
+                              for item in re.findall(r'<code class="wikiinlinecode">([^<]+)</code>', temporal)
+                              for identifier in item.split('|'))
+    for identifier in constants:
+        result.append(entry(identifier, 'date-constant', SOURCES['search_functions']+'#date_constants',
+                            spec=('modified', '', 'date', 'indexed', 'dm:'+identifier)))
+    for alias in ('bytes b kb mb gb tb pb kib mib gib tib pib hour hours h minute minutes min mins m second seconds sec secs s'
+                  .split()):
+        size = alias.endswith('b') or alias == 'bytes'
+        category = 'size' if size else 'duration'
+        spec = (category, '', category, 'indexed' if size else 'deferred', f'{category}:2{alias}')
+        result.append(entry(alias, 'unit', SOURCES['search_functions'] + ('#syntax' if size else '#duration_syntax'),
+                            spec=spec))
+    for section in ('filters', 'bookmarks', 'macros', 'dupe', 'regex', 'content_searching'):
+        result.append(entry(section, 'feature', SOURCES['searching'] + '#' + section))
+    return result
+
+
+directory, output = map(Path, sys.argv[1:])
+pages = {name: (directory / (name+'.html')).read_text(encoding='utf-8') for name in SOURCES}
+catalogue = build(pages)
+counts = Counter(item['kind'] for item in catalogue)
+assert counts['function'] >= 150 and counts['modifier'] >= 30 and counts['property'] >= 150, counts
+data = {'version': 1, 'reference': 'Everything 1.5', 'sources': SOURCES, 'entries': catalogue}
+entries = data.pop('entries')
+with output.open('w', encoding='utf-8') as stream:
+    stream.write(json.dumps(data, ensure_ascii=False)[:-1] + ', "entries": [\n')
+    stream.write(',\n'.join('  ' + json.dumps(item, ensure_ascii=False) for item in entries))
+    stream.write('\n]}\n')
+print('Inventario:', dict(counts), 'estados:', dict(Counter(entry['status'] for entry in catalogue)))

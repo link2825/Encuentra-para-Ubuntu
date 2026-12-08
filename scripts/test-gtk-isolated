@@ -1,0 +1,38 @@
+#!/bin/sh
+set -eu
+printf '%s\n' '========== INICIO DEL RESULTADO =========='
+trap 'printf "%s\n" "========== FIN DEL RESULTADO =========="' EXIT
+cd "$(dirname "$0")/.."
+
+bwrap --unshare-all --die-with-parent --new-session --clearenv \
+    --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
+    --ro-bind /etc/fonts /etc/fonts --ro-bind /etc/passwd /etc/passwd --ro-bind /etc/group /etc/group \
+    --ro-bind /etc/alternatives /etc/alternatives --proc /proc --dev /dev --tmpfs /tmp --tmpfs /run \
+    --ro-bind "$PWD" /project --chdir /project --setenv PATH /usr/bin:/bin \
+    --setenv HOME /tmp/home --setenv XDG_CONFIG_HOME /tmp/config --setenv XDG_CACHE_HOME /tmp/cache \
+    --setenv GIO_USE_VFS local --setenv GDK_BACKEND x11 --setenv NO_AT_BRIDGE 1 \
+    -- /usr/bin/timeout 25s /usr/bin/sh -ec '
+    mkdir -p -m 700 /tmp/home /tmp/config /tmp/cache /tmp/run /tmp/data /tmp/state
+    mkdir -m 1777 /tmp/.X11-unix
+    export XDG_RUNTIME_DIR=/tmp/run XDG_DATA_HOME=/tmp/data XDG_STATE_HOME=/tmp/state
+    export GSETTINGS_BACKEND=memory GTK_A11Y=none GSK_RENDERER=cairo GTK_USE_PORTAL=0
+    export DISPLAY=unix/:99 PYTHONPATH=/project/packaging/usr/lib/encuentra
+    export LIBGL_ALWAYS_SOFTWARE=1
+    export __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json
+    Xvfb :99 -ac -nolisten tcp -extension GLX -screen 0 1280x800x24 >/tmp/xvfb.log 2>&1 &
+    trap "kill $! 2>/dev/null || true" EXIT
+    i=0
+    until xdpyinfo >/tmp/xdpy 2>&1; do
+        i=$((i+1))
+        if [ "$i" -ge 20 ]; then
+            cat /tmp/xvfb.log /tmp/xdpy
+            exit 1
+        fi
+        sleep .1
+    done
+    dbus-run-session -- /usr/bin/python3 -B tests/smoke-gtk.py >/tmp/smoke.log 2>&1 || {
+        tail -25 /tmp/smoke.log
+        exit 1
+    }
+    grep "^GTK4:" /tmp/smoke.log
+'

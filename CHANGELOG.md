@@ -2,6 +2,12 @@
 
 ## 0.8.14~test1
 
+### Nuevas funcionalidades
+
+- El modo inteligente interpreta tipos documentales, fechas locales, tamaños, ubicaciones y expresiones agrupadas sin servicios externos.
+- Muestra los filtros interpretados e incluye ayuda de búsqueda y un catálogo versionado de compatibilidad con Everything.
+- Amplía el índice con atributos opcionales y limita las búsquedas explícitas de contenido y metadatos multimedia a muestras locales.
+
 ### Correcciones de errores
 
 - Calcula los iconos a partir del nombre indexado y procesa los metadatos SMB/GVfs en un trabajador independiente. Las búsquedas y las consultas locales conservan su paralelismo.

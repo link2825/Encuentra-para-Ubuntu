@@ -20,6 +20,7 @@ gi.require_version('Gtk', '4.0')
 gi.require_version('Adw', '1')
 from gi.repository import Gtk, Adw, Gio, GLib, Gdk, Pango
 import engine
+from smart_search import QueryError, VOCAB
 from update_client import APP_LOCK, UpdatesGroup, display_version, get_status, ready, transaction_running
 
 def package_version():
@@ -75,6 +76,7 @@ class Encuentra(Adw.Application):
     def __init__(self):
         super().__init__(application_id='local.encuentra.Gtk4', flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
         self.window = None
+        self.search_cancel = threading.Event()
         self.pool = ThreadPoolExecutor(max_workers=3)
         # Avoid concurrent GDaemonFile creation and finalization in GVfs metadata.
         self.remote_metadata_pool = ThreadPoolExecutor(max_workers=1)
@@ -185,6 +187,9 @@ class Encuentra(Adw.Application):
         settings = Gtk.Button(icon_name='preferences-system-symbolic', tooltip_text='Configuración')
         settings.connect('clicked', lambda *_: self.preferences())
         header.append(settings)
+        help_button = Gtk.Button(icon_name='help-browser-symbolic', tooltip_text='Ayuda de búsqueda inteligente')
+        help_button.connect('clicked', self.search_help)
+        header.append(help_button)
         self.status = Gtk.Label(xalign=0)
         main.append(self.status)
         self.index_status = Gtk.Label(xalign=0)
@@ -262,7 +267,35 @@ class Encuentra(Adw.Application):
         prefix = engine.settings().get('search_prefix', 'ia')
         return q.casefold().startswith(prefix.casefold() + ' ')
 
+    def search_help(self, *_):
+        prefix = engine.settings().get('search_prefix', 'ia')
+        examples = '\n'.join(f'{prefix} {query}' for query in VOCAB['examples'])
+        categories = ', '.join(group['label'] for group in VOCAB['categories'].values())
+        dialog = Adw.Window(
+            transient_for=self.window, modal=True, title='Búsqueda inteligente',
+            default_width=550, default_height=420,
+        )
+        layout = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        layout.append(Adw.HeaderBar())
+        documentation = Gtk.Label(
+            label='Usa el prefijo inteligente para interpretar fechas, tipos, tamaños y ubicaciones.'
+                  f'\n\n{examples}\n\nCategorías: {categories}\n\n'
+                  'Operadores: Y, O, excepto, comillas y paréntesis. '
+                  'Ejemplos avanzados: ext:doc;docx, tamaño:>2GB y orden:fecha-desc. '
+                  'Las consultas de contenido y multimedia revisan una muestra local limitada.',
+            xalign=0, selectable=True, wrap=True,
+            margin_start=18, margin_end=18, margin_top=14, margin_bottom=14,
+        )
+        help_scroll = Gtk.ScrolledWindow(vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
+        help_scroll.set_child(documentation)
+        layout.append(help_scroll)
+        dialog.set_content(layout)
+        dialog.present()
+        return dialog
+
     def changed(self, *_):
+        self.search_cancel.set()
+        self.search_cancel = threading.Event()
         self.generation += 1; self.serial += 1
         if self.pending:
             GLib.source_remove(self.pending); self.pending = 0
@@ -314,37 +347,28 @@ class Encuentra(Adw.Application):
         return False
 
     @staticmethod
-    def lookup(query, natural, offset=0):
-        kind = 'all'; order = 'name'; recent = False
+    def lookup(query, natural, offset=0, cancellation=None):
         if natural:
-            q = engine.normalize(query)
-            if re.search(r'\b(?:solo )?(?:carpetas|directorios)\b', q):
-                kind = 'folders'
-            elif re.search(r'\b(?:archivos?|ficheros?)\b', q):
-                kind = 'files'
-            if re.search(r'\b(?:recientes?|mas recientes?|mas nuevos?|ultimos?|actualizados?)\b', q):
-                order = 'newest'
-                recent = bool(re.search(r'\b(?:recientes?|mas recientes?)\b', q))
-            elif re.search(r'\b(?:mas antiguos?|primero)\b', q):
-                order = 'oldest'
-            q = re.sub(r'\b(?:solo )?(?:archivos?|ficheros?|carpetas|directorios)\b', ' ', q)
-            q = re.sub(r'\b(?:mas )?(?:recientes?|nuevos?|antiguos?)\b|\b(?:ultimos?|actualizados?|primero)\b', ' ', q)
-            filters, mode = engine.interpret(q, engine.settings().get('model', ''))
-            if recent and filters[2] is None and filters[3] is None:
-                today = dt.date.today()
-                filters = (filters[0], filters[1], today-dt.timedelta(days=14), today+dt.timedelta(days=1))
-                mode += ' · Últimos 14 días'
+            try:
+                filters, mode = engine.interpret(query)
+            except QueryError as exc:
+                return [], str(exc), False
         else:
             filters, mode = ([engine.normalize(query)], [], None, None), 'Por nombre'
-        with engine.database() as conn:
-            rows = engine.search(conn, engine.settings(), filters, limit=101, offset=offset, order=order, kind=kind)
-            return rows[:100], mode, len(rows)>100
+        notices = []
+        try:
+            with engine.database() as conn:
+                rows = engine.search(conn, engine.settings(), filters, limit=101, offset=offset,
+                                     notices=notices, cancelled=cancellation.is_set if cancellation else None)
+        except QueryError as exc:
+            return [], str(exc), False
+        return rows[:100], ' · '.join([mode, *notices]), len(rows) > 100
 
     def dispatch(self, q, natural):
         self.pending = 0; self.generation += 1
         gen = self.generation
         self.last_query = (q, natural)
-        future = self.submit_background_job(self.lookup, q, natural)
+        future = self.submit_background_job(self.lookup, q, natural, 0, self.search_cancel)
         future.add_done_callback(lambda f: GLib.idle_add(self.show_results, gen, f))
         return False
 
@@ -365,7 +389,7 @@ class Encuentra(Adw.Application):
         self.loading_more = True
         gen = self.generation
         q, natural = self.last_query
-        future = self.submit_background_job(self.lookup, q, natural, len(self.files))
+        future = self.submit_background_job(self.lookup, q, natural, len(self.files), self.search_cancel)
         future.add_done_callback(lambda f: GLib.idle_add(self.append_results, gen, f))
 
     def append_results(self, gen, future):
