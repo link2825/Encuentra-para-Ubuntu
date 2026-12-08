@@ -1,0 +1,18 @@
+engine,query,returned,wall_p50_ms,wall_p95_ms,cpu_p50_ms,peak_rss_mib,ordered_results_sha256,explain_query_plan
+0.8.13-1,factura,100,29.899,30.205,29.899,25.676,e6aa9d74b1169f5027cf7e8b53d2b6cf9b7135ead17d30c9c531bea4cf280f9c,SCAN files / USE TEMP B-TREE FOR ORDER BY
+0.8.13-1,pdf,100,26.045,26.515,26.035,25.676,1435f7e3cb74f1082b06d5e5a8e70f2a3ec28bf18f4435e27a362b51dc1f35de,SCAN files / USE TEMP B-TREE FOR ORDER BY
+0.8.13-1,word,100,35.483,36.638,35.471,25.676,1aafa47f09a27b54bda222610e92f304226bfd9061512ce618f6a78d0c3e58cb,SCAN files / USE TEMP B-TREE FOR ORDER BY
+e81ba83,factura,100,0.089,0.117,0.089,30.473,e6aa9d74b1169f5027cf7e8b53d2b6cf9b7135ead17d30c9c531bea4cf280f9c,SCAN f USING INDEX files_smart_name
+e81ba83,pdf,100,47.763,54.67,47.762,30.473,1435f7e3cb74f1082b06d5e5a8e70f2a3ec28bf18f4435e27a362b51dc1f35de,SEARCH f USING INDEX files_ext_modified (ext=?) / USE TEMP B-TREE FOR ORDER BY
+e81ba83,word,100,48.377,49.503,48.37,30.473,1aafa47f09a27b54bda222610e92f304226bfd9061512ce618f6a78d0c3e58cb,SEARCH f USING INDEX files_ext_modified (ext=?) / USE TEMP B-TREE FOR ORDER BY
+e81ba83,documentos word enero 2026,100,16.878,17.401,16.878,30.473,98607d9fc1755a2262dcb4b9ed06bfbdd9e4257309ab53cd8eff5c80af6621bd,SEARCH f USING INDEX files_ext_modified (ext=? AND modified>? AND modified<?) / USE TEMP B-TREE FOR ORDER BY
+e81ba83,pdf en el nas,100,50.31,51.932,50.305,30.473,1435f7e3cb74f1082b06d5e5a8e70f2a3ec28bf18f4435e27a362b51dc1f35de,SEARCH f USING INDEX files_ext_modified (ext=?) / USE TEMP B-TREE FOR ORDER BY
+e81ba83,ext:rare,1,0.014,0.02,0.014,30.473,9efa8d5a6f2d8d2e39b3326a04524b2bdfc538c121ef871f853008a19e8920e8,SEARCH f USING INDEX files_ext_modified (ext=?) / USE TEMP B-TREE FOR ORDER BY
+e81ba83,nombres duplicados,0,100.959,103.083,100.956,30.473,4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945,SEARCH f USING INDEX files_norm (norm=?) / LIST SUBQUERY 1 / SCAN d USING INDEX files_norm / USE TEMP B-TREE FOR ORDER BY
+TEST1 optimizado,factura,100,0.088,0.111,0.088,30.793,e6aa9d74b1169f5027cf7e8b53d2b6cf9b7135ead17d30c9c531bea4cf280f9c,SCAN f USING INDEX files_smart_name
+TEST1 optimizado,pdf,100,1.683,1.873,1.684,30.793,1435f7e3cb74f1082b06d5e5a8e70f2a3ec28bf18f4435e27a362b51dc1f35de,SEARCH files USING COVERING INDEX files_ext_modified (ext=?) | CO-ROUTINE f / SCAN files USING INDEX files_smart_name / SCAN f / USE TEMP B-TREE FOR ORDER BY
+TEST1 optimizado,word,100,1.822,1.928,1.822,30.793,1aafa47f09a27b54bda222610e92f304226bfd9061512ce618f6a78d0c3e58cb,SEARCH files USING COVERING INDEX files_ext_modified (ext=?) | CO-ROUTINE f / SCAN files USING INDEX files_smart_name / SCAN f / USE TEMP B-TREE FOR ORDER BY
+TEST1 optimizado,documentos word enero 2026,100,16.561,16.873,16.562,30.793,98607d9fc1755a2262dcb4b9ed06bfbdd9e4257309ab53cd8eff5c80af6621bd,SEARCH f USING INDEX files_ext_modified (ext=? AND modified>? AND modified<?) / USE TEMP B-TREE FOR ORDER BY
+TEST1 optimizado,pdf en el nas,100,49.651,50.198,49.65,30.793,1435f7e3cb74f1082b06d5e5a8e70f2a3ec28bf18f4435e27a362b51dc1f35de,SEARCH f USING INDEX files_ext_modified (ext=?) / USE TEMP B-TREE FOR ORDER BY
+TEST1 optimizado,ext:rare,1,0.021,0.029,0.021,30.793,9efa8d5a6f2d8d2e39b3326a04524b2bdfc538c121ef871f853008a19e8920e8,SEARCH files USING COVERING INDEX files_ext_modified (ext=?) | SEARCH f USING INDEX files_ext_modified (ext=?) / USE TEMP B-TREE FOR ORDER BY
+TEST1 optimizado,nombres duplicados,0,103.172,106.967,103.168,30.793,4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945,SEARCH f USING INDEX files_norm (norm=?) / LIST SUBQUERY 1 / SCAN d USING INDEX files_norm / USE TEMP B-TREE FOR ORDER BY

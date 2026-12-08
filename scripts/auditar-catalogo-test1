@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""Emit a review matrix without changing the upstream catalogue's original status."""
+import csv
+import json
+from pathlib import Path
+import re
+import sys
+
+
+BASE = Path(__file__).resolve().parents[1]
+CATALOG = BASE / 'packaging/usr/lib/encuentra/everything_catalog.json'
+LIMITS = {
+    'album': 'Etiqueta opcional de ffprobe en medios locales compatibles.',
+    'artist': 'Etiqueta opcional de ffprobe en medios locales compatibles.',
+    'composer': 'Etiqueta opcional de ffprobe en medios locales compatibles.',
+    'genre': 'Etiqueta opcional de ffprobe en medios locales compatibles.',
+    'title': 'Etiqueta o cabecera disponible en medios, Office/OpenDocument o EML compatibles.',
+    'subject': 'Cabecera EML o metadato XML compatible. No analiza otros clientes de correo.',
+    'content': 'Muestra local de hasta 2 MiB por archivo. Texto y XML seleccionados. Sin PDF, OCR ni remoto.',
+    'date-accessed': 'Depende del atributo y de la política de acceso del sistema de archivos.',
+    'date-created': 'Requiere fecha de creación real. Habitualmente falta en índices Linux antiguos.',
+    'dupe': 'Compara nombre normalizado entre rutas distintas. No compara el contenido.',
+    'empty': 'Carpetas locales comprobadas al indexar. Sin garantía para carpetas remotas.',
+    'height': 'Dimensión de una imagen o un flujo de video compatible dentro de la muestra.',
+    'width': 'Dimensión de una imagen o un flujo de video compatible dentro de la muestra.',
+    'length': 'Duración disponible en ffprobe. Depende del contenedor y de la ubicación de sus metadatos.',
+    'size': 'La igualdad usa bytes exactos. KB/MB/GB son decimales. No aplica la granularidad de Everything.',
+    'size-on-disk': 'Requiere bloques asignados o standard::allocated-size en el índice.',
+    'allocation-size': 'Equivalente parcial mediante size-on-disk. Depende de los bloques indexados.',
+    'word-count': 'Lee el contador declarado en Office/OpenDocument. No hace recuento de texto en todos los formatos.',
+    'regex': 'Requiere python3-regex. Usa límites de longitud y tiempo. Sintaxis del motor disponible.',
+    'or': 'AND tiene precedencia sobre OR. La configuración predeterminada de Everything 1.5 es distinta.',
+    'grouping': 'Paréntesis y subconjunto de ángulos. Requiere delimitadores que el analizador pueda reconocer.',
+}
+ALTERNATIVES = {
+    'aperture': 'aperture:', 'audio-bitrate': 'bitrate:', 'audio-bit-rate': 'bitrate:',
+    'audio-channels': 'channels:', 'audio-sample-rate': 'sample-rate:', 'camera-maker': 'camera-make:',
+    'camera-model': 'camera-model:', 'company': 'company:', 'container-file-count': 'archive-count:',
+    'container-filenames': 'archive-names:', 'date-taken': 'date-taken:', 'exposure-time': 'exposure-time:',
+    'extension': 'ext:', 'focal-length': 'focal-length:', 'frame-rate': 'frame-rate:',
+    'full-path': 'path:', 'iso-speed': 'iso-speed:', 'no-case': 'nocase:', 'orientation': 'orientation:',
+    'owner': 'owner:', 'page-count': 'pages:', 'parent-name': 'parent:', 'sort': 'orden:',
+    'start-with': 'start-with:', 'end-with': 'end-with:', 'video-format': 'codec:',
+}
+BOUNDED_COMPATIBILITY = {
+    'file': 'Se comprobó file: como filtro. La composición file:término de Everything queda por cubrir.',
+    'folder': 'Se comprobó folder: como filtro. La composición folder:término queda por cubrir.',
+    'parent': 'Se comprobó la ruta superior. La coincidencia de TEST1 es por subcadena.',
+    'path': 'Se comprobó coincidencia sobre la ruta. Falta la composición general del modificador.',
+    'wildcards': 'Se comprobó *.pdf. La gramática completa de Everything requiere revisión.',
+}
+
+
+def classification(entry):
+    name, kind = entry['id'], entry['kind']
+    if name in ALTERNATIVES:
+        return ('equivalente parcial', 'bajo a medio', 'predicado o proveedor actual según la propiedad',
+                'Revisar equivalencia antes de habilitar alias. Disponible hoy: ' + ALTERNATIVES[name])
+    if kind in {'modifier', 'syntax'}:
+        return ('viable en parser', 'bajo a medio', 'ninguna si solo afecta sintaxis',
+                'Definir compatibilidad y precedencia con casos negativos.')
+    if kind == 'macro':
+        return ('adaptación Linux', 'medio', 'modo ejecutable y detección de formato',
+                'Separar permiso de ejecución y formato de ejecutable.')
+    if kind == 'feature' or re.search(r'layout|columns|sidebar|no-on-top|^on-top$|^preview$|^no-preview$|^thumbnails$|^column-|^row$|custom-property', name):
+        return ('función de interfaz o producto', 'medio a alto', 'preferencias o estado de aplicación',
+                'Definir alcance local y persistencia. No es un predicado aislado del índice.')
+    if name.startswith(('first-', 'last-')) and re.search(r'bytes?$', name) or re.search(
+            r'(^|[-0-9])(crc32|crc64|md5|sha1|sha256|sha384|sha512|sfv)([-a-z0-9]|$)|file-signature|valid-utf8', name):
+        return ('viable con lectura explícita', 'alto para hash, bajo a medio para cabeceras',
+                'contenido local, presupuesto y cancelación',
+                'Probar localmente con cuota y exclusión remota. Conservar desconocido.')
+    if re.search(r'object-id|volume-id|reparse-|sector|partition|alignment|compression-.*shift|^short-(name|path)|alternate-data-stream|zone-id|^protected$|^shell-|links-dirty', name):
+        return ('equivalencia Linux incierta', 'alto o sin equivalente', 'API del volumen o semántica Windows',
+                'Exigir equivalencia documentada y comprobable antes de implementar.')
+    if re.search(r'date-(modified|accessed|created)-|^((full-)?path|name|stem|extension|parent|sibling|ancestor|descendant|child)(-|$)|frequency$|^root(-|$)|^kind$|^type$|^is-folder$|^sort-|^folders-first|^unique$|^distinct|^dupe-|^count$|^long-(name|path)|^display-(path|name)|^parse-(path|name)', name):
+        return ('viable desde SQLite', 'bajo a medio', 'columnas actuales, jerarquía o fecha base',
+                'Usar metadato base cuando exista. Validar costes de agregación y alcance de raíces.')
+    if re.search(r'system|owner|file-id|hard-link|volume|disk-size|remote-protocol|network|availability|^online$|^offline|^exists$|exists$|date-changed|delete-pending|storage|seek-penalty|^location$|^parent-size$|total-child-size|total-size|case-sensitive|mount', name):
+        return ('viable según el origen', 'medio a alto', 'atributos POSIX/GIO, montaje o estado del servicio',
+                'Verificar si el origen informa el atributo sin abrir archivos de forma masiva.')
+    if re.search(r'^(audio|video|exif|camera|image|lens|flash|exposure|focal|iso|photo|color|bit|sample|track|subtitle|frame|vertical|horizontal|brightness|contrast|saturation|altitude|latitude|longitude|white|metering|shutter|35mm|subject-distance|resolution|orientation|sharpness|aperture|f-stop|digital-zoom|aspect|mood|initial-key|beats-|album|voc|vorbis|genre|part-of|director|composer|quicktime|total-bit)', name):
+        return ('viable por formato', 'medio a alto', 'Pillow/EXIF, ffprobe o metadato audiovisual',
+                'Probar con ficheros sintéticos y consultar únicamente una muestra local explícita.')
+    if re.search(r'^date-(content|encoded|printed|received|released|saved|sent|taken)|^(authors|last-author|content|document|container|line-count|slide|hidden-slide|paragraph|character|plain-text|mail|writer|publisher|producer|presentation|template|company|comment|tags|rating|copyright|language|description|note-count|category|year|revision|total-editing|digital-signature|target-machine|shortcut)', name):
+        return ('viable por formato', 'medio a alto', 'proveedor de Office, archivo, correo o documento específico',
+                'Validar campos por formato. Mantener el valor desconocido si el proveedor no lo declara.')
+    return ('requiere especificación', 'sin estimación fiable', 'origen y semántica por confirmar',
+            'Contrastar el identificador con su fuente oficial antes de elegir proveedor o adaptar.')
+
+
+def review(entry):
+    status, name, kind = entry['status'], entry['id'], entry['kind']
+    if status == 'pending':
+        return classification(entry)
+    if status == 'windows':
+        return 'exclusiva Windows según la matriz', 'sin estimación', 'proveedor de Windows', 'Sin adaptación confirmada.'
+    if status == 'partial':
+        limit = ('Duraciones simples con la unidad indicada. Sintaxis compuesta y formatos ISO de Voidtools pendientes.'
+                 if kind == 'unit' else LIMITS[name])
+        return 'parcial', 'según proveedor', entry['availability'], limit
+    return ('compatible en el caso probado', 'implementado', entry['availability'],
+            BOUNDED_COMPATIBILITY.get(name, 'Caso de referencia cubierto en test_reference_examples_and_results.'))
+
+
+def main():
+    entries = json.loads(CATALOG.read_text(encoding='utf-8'))['entries']
+    writer = csv.writer(sys.stdout, delimiter='\t', lineterminator='\n')
+    writer.writerow(('tipo', 'identificador', 'estado TEST1', 'viabilidad revisada', 'coste',
+                     'dependencia', 'alcance o siguiente verificación', 'fuente'))
+    for entry in entries:
+        writer.writerow((entry['kind'], entry['id'], entry['status'], *review(entry), entry['source']))
+
+
+if __name__ == '__main__':
+    main()

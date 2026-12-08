@@ -1,0 +1,1001 @@
+{
+  "version": 1,
+  "categories": {
+    "word": {
+      "label": "Word",
+      "aliases": [
+        "word",
+        "documento word",
+        "documentos word",
+        "word documents"
+      ],
+      "extensions": [
+        "doc",
+        "docx",
+        "docm",
+        "dot",
+        "dotx",
+        "dotm"
+      ]
+    },
+    "excel": {
+      "label": "Excel",
+      "aliases": [
+        "excel",
+        "hoja de calculo",
+        "hojas de calculo",
+        "spreadsheet",
+        "spreadsheets"
+      ],
+      "extensions": [
+        "xls",
+        "xlsx",
+        "xlsm",
+        "xlsb",
+        "xlt",
+        "xltx",
+        "xltm",
+        "ods",
+        "csv"
+      ]
+    },
+    "powerpoint": {
+      "label": "PowerPoint",
+      "aliases": [
+        "powerpoint",
+        "presentacion",
+        "presentaciones",
+        "presentation",
+        "presentations"
+      ],
+      "extensions": [
+        "ppt",
+        "pptx",
+        "pptm",
+        "pps",
+        "ppsx",
+        "ppsm",
+        "pot",
+        "potx",
+        "potm",
+        "odp"
+      ]
+    },
+    "documents": {
+      "label": "Documentos",
+      "aliases": [
+        "documento",
+        "documentos",
+        "document",
+        "documents",
+        "doc:"
+      ],
+      "extensions": [
+        "doc",
+        "docx",
+        "docm",
+        "dot",
+        "dotx",
+        "dotm",
+        "odt",
+        "ott",
+        "pdf",
+        "rtf",
+        "txt",
+        "md",
+        "rst",
+        "tex",
+        "wpd",
+        "wps",
+        "odf",
+        "odg",
+        "fodt",
+        "fods",
+        "fodp",
+        "xps"
+      ]
+    },
+    "image": {
+      "label": "Imágenes",
+      "aliases": [
+        "imagen",
+        "imagenes",
+        "foto",
+        "fotos",
+        "fotografia",
+        "fotografias",
+        "image",
+        "images",
+        "photo",
+        "photos",
+        "image:"
+      ],
+      "extensions": [
+        "jpg",
+        "jpeg",
+        "png",
+        "gif",
+        "bmp",
+        "tif",
+        "tiff",
+        "webp",
+        "heic",
+        "heif",
+        "avif",
+        "svg",
+        "svgz",
+        "ico",
+        "jxl",
+        "jp2",
+        "dng",
+        "raw",
+        "nef",
+        "cr2",
+        "cr3",
+        "arw",
+        "raf",
+        "orf",
+        "rw2",
+        "pef",
+        "srw",
+        "x3f"
+      ]
+    },
+    "video": {
+      "label": "Videos",
+      "aliases": [
+        "video",
+        "videos",
+        "pelicula",
+        "peliculas",
+        "movie",
+        "movies",
+        "video:"
+      ],
+      "extensions": [
+        "mp4",
+        "mkv",
+        "avi",
+        "mov",
+        "webm",
+        "mpeg",
+        "mpg",
+        "wmv",
+        "m4v",
+        "ts",
+        "mts",
+        "m2ts",
+        "ogv",
+        "flv",
+        "3gp",
+        "vob"
+      ]
+    },
+    "audio": {
+      "label": "Audio",
+      "aliases": [
+        "audio",
+        "audios",
+        "musica",
+        "cancion",
+        "canciones",
+        "music",
+        "song",
+        "songs",
+        "audio:"
+      ],
+      "extensions": [
+        "mp3",
+        "wav",
+        "flac",
+        "ogg",
+        "oga",
+        "m4a",
+        "aac",
+        "opus",
+        "wma",
+        "mid",
+        "midi",
+        "aiff",
+        "ac3",
+        "mka",
+        "alac",
+        "aiff",
+        "ape"
+      ]
+    },
+    "archive": {
+      "label": "Comprimidos",
+      "aliases": [
+        "comprimido",
+        "comprimidos",
+        "archivo comprimido",
+        "archivos comprimidos",
+        "archive",
+        "archives",
+        "zip:"
+      ],
+      "extensions": [
+        "zip",
+        "rar",
+        "7z",
+        "tar",
+        "gz",
+        "xz",
+        "bz2",
+        "zst",
+        "tgz",
+        "tbz",
+        "tbz2",
+        "txz",
+        "tzst",
+        "lz",
+        "lz4",
+        "cab"
+      ]
+    },
+    "installer": {
+      "label": "Instaladores",
+      "aliases": [
+        "instalador",
+        "instaladores",
+        "installer",
+        "installers"
+      ],
+      "extensions": [
+        "deb",
+        "rpm",
+        "exe",
+        "msi",
+        "appimage",
+        "flatpak",
+        "flatpakref",
+        "snap",
+        "pkg"
+      ]
+    },
+    "disk": {
+      "label": "Discos virtuales",
+      "aliases": [
+        "disco virtual",
+        "discos virtuales",
+        "disk image",
+        "disk images"
+      ],
+      "extensions": [
+        "iso",
+        "img",
+        "vhd",
+        "vhdx",
+        "vdi",
+        "qcow",
+        "qcow2",
+        "vmdk"
+      ]
+    },
+    "database": {
+      "label": "Bases de datos",
+      "aliases": [
+        "base de datos",
+        "bases de datos",
+        "database",
+        "databases"
+      ],
+      "extensions": [
+        "db",
+        "sqlite",
+        "sqlite3",
+        "mdb",
+        "accdb",
+        "sql",
+        "dbf",
+        "duckdb"
+      ]
+    },
+    "code": {
+      "label": "Programación",
+      "aliases": [
+        "codigo fuente",
+        "programacion",
+        "source code",
+        "programming"
+      ],
+      "extensions": [
+        "py",
+        "js",
+        "ts",
+        "jsx",
+        "tsx",
+        "cpp",
+        "c",
+        "h",
+        "hpp",
+        "java",
+        "rs",
+        "go",
+        "php",
+        "rb",
+        "cs",
+        "swift",
+        "kt",
+        "r",
+        "lua"
+      ]
+    },
+    "script": {
+      "label": "Scripts",
+      "aliases": [
+        "script",
+        "scripts",
+        "guion",
+        "guiones"
+      ],
+      "extensions": [
+        "sh",
+        "bash",
+        "zsh",
+        "fish",
+        "bat",
+        "cmd",
+        "ps1"
+      ]
+    },
+    "config": {
+      "label": "Configuraciones",
+      "aliases": [
+        "configuracion",
+        "configuraciones",
+        "configuration",
+        "configurations"
+      ],
+      "extensions": [
+        "conf",
+        "ini",
+        "cfg",
+        "yaml",
+        "yml",
+        "toml",
+        "json",
+        "xml",
+        "properties"
+      ]
+    },
+    "design": {
+      "label": "Diseño gráfico",
+      "aliases": [
+        "diseno grafico",
+        "graphic design"
+      ],
+      "extensions": [
+        "svg",
+        "ai",
+        "eps",
+        "cdr",
+        "psd",
+        "xcf",
+        "kra",
+        "ora"
+      ]
+    },
+    "cad": {
+      "label": "CAD",
+      "aliases": [
+        "cad"
+      ],
+      "extensions": [
+        "dwg",
+        "dxf",
+        "step",
+        "stp",
+        "stl",
+        "iges",
+        "igs",
+        "fcstd"
+      ]
+    },
+    "ebook": {
+      "label": "Libros electrónicos",
+      "aliases": [
+        "libro electronico",
+        "libros electronicos",
+        "ebook",
+        "ebooks"
+      ],
+      "extensions": [
+        "epub",
+        "mobi",
+        "azw",
+        "azw3",
+        "fb2"
+      ]
+    },
+    "mail": {
+      "label": "Correos",
+      "aliases": [
+        "correo",
+        "correos",
+        "email",
+        "emails"
+      ],
+      "extensions": [
+        "eml",
+        "msg",
+        "mbox"
+      ]
+    },
+    "torrent": {
+      "label": "Torrents",
+      "aliases": [
+        "torrent",
+        "torrents"
+      ],
+      "extensions": [
+        "torrent"
+      ]
+    },
+    "font": {
+      "label": "Fuentes",
+      "aliases": [
+        "fuente",
+        "fuentes",
+        "font",
+        "fonts"
+      ],
+      "extensions": [
+        "ttf",
+        "otf",
+        "woff",
+        "woff2",
+        "ttc"
+      ]
+    },
+    "certificate": {
+      "label": "Certificados y claves",
+      "aliases": [
+        "certificado digital",
+        "certificados digitales",
+        "clave digital",
+        "claves digitales",
+        "digital certificate",
+        "digital certificates"
+      ],
+      "extensions": [
+        "crt",
+        "cer",
+        "pem",
+        "pfx",
+        "p12",
+        "key",
+        "der"
+      ]
+    },
+    "log": {
+      "label": "Registros",
+      "aliases": [
+        "registro",
+        "registros",
+        "log",
+        "logs"
+      ],
+      "extensions": [
+        "log"
+      ]
+    },
+    "shortcut": {
+      "label": "Accesos directos",
+      "aliases": [
+        "acceso directo",
+        "accesos directos",
+        "shortcut",
+        "shortcuts"
+      ],
+      "extensions": [
+        "desktop",
+        "lnk",
+        "url"
+      ]
+    }
+  },
+  "locations": {
+    "desktop": {
+      "label": "Escritorio",
+      "aliases": [
+        "escritorio",
+        "desktop"
+      ]
+    },
+    "download": {
+      "label": "Descargas",
+      "aliases": [
+        "descarga",
+        "descargas",
+        "download",
+        "downloads"
+      ]
+    },
+    "documents": {
+      "label": "Documentos",
+      "aliases": [
+        "documento",
+        "documentos",
+        "documents"
+      ]
+    },
+    "pictures": {
+      "label": "Imágenes",
+      "aliases": [
+        "imagen",
+        "imagenes",
+        "pictures"
+      ]
+    },
+    "music": {
+      "label": "Música",
+      "aliases": [
+        "musica",
+        "music"
+      ]
+    },
+    "videos": {
+      "label": "Videos",
+      "aliases": [
+        "videos"
+      ]
+    },
+    "home": {
+      "label": "Carpeta personal",
+      "aliases": [
+        "carpeta personal",
+        "home"
+      ]
+    },
+    "local": {
+      "label": "Local",
+      "aliases": [
+        "local"
+      ]
+    },
+    "smb": {
+      "label": "NAS/SMB",
+      "aliases": [
+        "nas",
+        "smb",
+        "samba",
+        "red",
+        "compartido",
+        "compartidos",
+        "network"
+      ]
+    },
+    "usb": {
+      "label": "USB",
+      "aliases": [
+        "usb",
+        "pendrive",
+        "disco externo",
+        "external drive"
+      ]
+    },
+    "drive": {
+      "label": "Google Drive",
+      "aliases": [
+        "google drive"
+      ]
+    },
+    "onedrive": {
+      "label": "OneDrive",
+      "aliases": [
+        "onedrive"
+      ]
+    },
+    "dropbox": {
+      "label": "Dropbox",
+      "aliases": [
+        "dropbox"
+      ]
+    },
+    "cloud": {
+      "label": "Nube",
+      "aliases": [
+        "nube",
+        "cloud"
+      ]
+    },
+    "rclone": {
+      "label": "Rclone",
+      "aliases": [
+        "rclone"
+      ]
+    },
+    "trash": {
+      "label": "Papelera",
+      "aliases": [
+        "papelera",
+        "trash"
+      ]
+    },
+    "root": {
+      "label": "Raíz",
+      "aliases": [
+        "raiz",
+        "root"
+      ]
+    },
+    "all": {
+      "label": "Todas las ubicaciones",
+      "aliases": [
+        "todas las ubicaciones",
+        "all locations"
+      ]
+    }
+  },
+  "professional": {
+    "factura": {
+      "aliases": [
+        "factura",
+        "facturas",
+        "invoice",
+        "invoices"
+      ],
+      "related": [
+        "CFDI",
+        "recibo"
+      ]
+    },
+    "cfdi": {
+      "aliases": [
+        "cfdi",
+        "cfdi"
+      ],
+      "related": [
+        "factura"
+      ]
+    },
+    "cotizacion": {
+      "aliases": [
+        "cotizacion",
+        "cotizaciones",
+        "quotation",
+        "quotations"
+      ],
+      "related": [
+        "presupuesto",
+        "propuesta"
+      ]
+    },
+    "presupuesto": {
+      "aliases": [
+        "presupuesto",
+        "presupuestos",
+        "budget",
+        "budgets"
+      ],
+      "related": [
+        "cotización"
+      ]
+    },
+    "propuesta": {
+      "aliases": [
+        "propuesta",
+        "propuestas",
+        "proposal",
+        "proposals"
+      ],
+      "related": []
+    },
+    "pago": {
+      "aliases": [
+        "pago",
+        "pagos",
+        "payment",
+        "payments"
+      ],
+      "related": [
+        "transferencia",
+        "depósito"
+      ]
+    },
+    "comprobante": {
+      "aliases": [
+        "comprobante",
+        "comprobantes",
+        "voucher",
+        "vouchers"
+      ],
+      "related": []
+    },
+    "transferencia": {
+      "aliases": [
+        "transferencia",
+        "transferencias",
+        "transfer",
+        "transfers"
+      ],
+      "related": []
+    },
+    "deposito": {
+      "aliases": [
+        "deposito",
+        "depositos",
+        "deposit",
+        "deposits"
+      ],
+      "related": []
+    },
+    "nomina": {
+      "aliases": [
+        "nomina",
+        "nominas",
+        "payroll"
+      ],
+      "related": []
+    },
+    "contrato": {
+      "aliases": [
+        "contrato",
+        "contratos",
+        "contract",
+        "contracts"
+      ],
+      "related": [
+        "convenio"
+      ]
+    },
+    "convenio": {
+      "aliases": [
+        "convenio",
+        "convenios",
+        "agreement",
+        "agreements"
+      ],
+      "related": []
+    },
+    "contabilidad": {
+      "aliases": [
+        "contabilidad",
+        "accounting"
+      ],
+      "related": []
+    },
+    "poliza": {
+      "aliases": [
+        "poliza",
+        "polizas",
+        "policy",
+        "policies"
+      ],
+      "related": []
+    },
+    "balanza": {
+      "aliases": [
+        "balanza",
+        "balanzas",
+        "trial balance",
+        "trial balances"
+      ],
+      "related": []
+    },
+    "informe": {
+      "aliases": [
+        "informe",
+        "informes",
+        "reporte",
+        "reportes",
+        "report",
+        "reports"
+      ],
+      "related": []
+    },
+    "inventario": {
+      "aliases": [
+        "inventario",
+        "inventarios",
+        "inventory",
+        "inventories"
+      ],
+      "related": []
+    },
+    "respaldo": {
+      "aliases": [
+        "respaldo",
+        "respaldos",
+        "backup",
+        "backups"
+      ],
+      "related": []
+    },
+    "manual": {
+      "aliases": [
+        "manual",
+        "manuales",
+        "manuals"
+      ],
+      "related": [
+        "guía",
+        "tutorial"
+      ]
+    },
+    "guia": {
+      "aliases": [
+        "guia",
+        "guias",
+        "guide",
+        "guides"
+      ],
+      "related": [
+        "manual",
+        "tutorial"
+      ]
+    },
+    "tutorial": {
+      "aliases": [
+        "tutorial",
+        "tutoriales",
+        "tutorials"
+      ],
+      "related": []
+    },
+    "controlador": {
+      "aliases": [
+        "controlador",
+        "controladores",
+        "driver",
+        "drivers"
+      ],
+      "related": []
+    },
+    "licencia": {
+      "aliases": [
+        "licencia",
+        "licencias",
+        "license",
+        "licenses"
+      ],
+      "related": []
+    },
+    "proyecto": {
+      "aliases": [
+        "proyecto",
+        "proyectos",
+        "project",
+        "projects"
+      ],
+      "related": []
+    },
+    "curriculum": {
+      "aliases": [
+        "curriculum",
+        "curriculums",
+        "curriculos",
+        "cv",
+        "resume",
+        "resumes"
+      ],
+      "related": []
+    },
+    "constancia": {
+      "aliases": [
+        "constancia",
+        "constancias",
+        "attestation",
+        "attestations"
+      ],
+      "related": []
+    },
+    "certificado": {
+      "aliases": [
+        "certificado",
+        "certificados",
+        "certificate",
+        "certificates"
+      ],
+      "related": []
+    },
+    "captura": {
+      "aliases": [
+        "captura",
+        "capturas",
+        "screenshot",
+        "screenshots"
+      ],
+      "related": []
+    },
+    "impuesto": {
+      "aliases": [
+        "impuesto",
+        "impuestos",
+        "tax",
+        "taxes"
+      ],
+      "related": [
+        "SAT",
+        "ISR",
+        "IVA"
+      ]
+    },
+    "sat": {
+      "aliases": [
+        "sat",
+        "sat"
+      ],
+      "related": []
+    },
+    "isr": {
+      "aliases": [
+        "isr",
+        "isr"
+      ],
+      "related": []
+    },
+    "iva": {
+      "aliases": [
+        "iva",
+        "iva"
+      ],
+      "related": []
+    },
+    "declaracion": {
+      "aliases": [
+        "declaracion",
+        "declaraciones",
+        "return",
+        "returns"
+      ],
+      "related": [
+        "impuestos"
+      ]
+    },
+    "estado de cuenta": {
+      "aliases": [
+        "estado de cuenta",
+        "estados de cuenta",
+        "bank statement",
+        "bank statements"
+      ],
+      "related": []
+    },
+    "ticket": {
+      "aliases": [
+        "ticket",
+        "tickets",
+        "ticket"
+      ],
+      "related": [
+        "incidencia"
+      ]
+    },
+    "incidencia": {
+      "aliases": [
+        "incidencia",
+        "incidencias",
+        "incident",
+        "incidents"
+      ],
+      "related": []
+    }
+  },
+  "size_thresholds": {
+    "small": 1000000,
+    "medium": 100000000,
+    "large": 1000000000,
+    "huge": 10000000000
+  },
+  "examples": [
+    "documentos word enero",
+    "excel noviembre 2025",
+    "fotos de ayer",
+    "videos mayores de 2 gb",
+    "facturas pdf del mes pasado",
+    "documentos recientes en el nas",
+    "archivos grandes en descargas",
+    "fotos excepto png",
+    "últimos 20 documentos word",
+    "archivos modificados entre enero y marzo",
+    "carpetas vacías",
+    "pdf que empiecen con factura",
+    "videos 4k de más de 10 minutos",
+    "música de Queen en flac",
+    "documentos que contienen presupuesto",
+    "archivos con nombres duplicados"
+  ]
+}

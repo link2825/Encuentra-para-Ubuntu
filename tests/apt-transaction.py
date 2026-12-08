@@ -7,18 +7,28 @@ import threading
 import importlib.machinery
 import importlib.util
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 
 if len(sys.argv) != 3:
-    raise SystemExit('Uso: fakeroot /usr/bin/python3 tests/apt-transaction.py PAQUETE_TEST4 PAQUETE_TEST1')
+    raise SystemExit('Uso: fakeroot /usr/bin/python3 tests/apt-transaction.py PAQUETE_ANTERIOR PAQUETE_CANDIDATO')
 
 print('========== INICIO DEL RESULTADO ==========', flush=True)
 atexit.register(print, '========== FIN DEL RESULTADO ==========')
 src = Path(__file__).resolve().parents[1]
-test4, test1 = (Path(value).resolve() for value in sys.argv[1:])
+previous, artifact = (Path(value).resolve() for value in sys.argv[1:])
+
+def deb_version(path):
+    return subprocess.check_output(['dpkg-deb', '-f', path, 'Version'], text=True).strip()
+
+previous_version, target_version = deb_version(previous), deb_version(artifact)
+test_version = re.fullmatch(r'(.+[~-]test)(\d+)', target_version)
+if not test_version:
+    raise SystemExit('El paquete candidato debe pertenecer al canal de pruebas.')
+broken_version = test_version[1] + str(int(test_version[2]) + 1)
 loader = importlib.machinery.SourceFileLoader('update', str(src / 'packaging/usr/lib/encuentra/encuentra-update'))
 script = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
 loader.exec_module(script)
@@ -42,7 +52,7 @@ with tempfile.TemporaryDirectory() as temporary:
         (dpkg / 'info' / f'{dep}.md5sums').touch()
     (dpkg / 'status').write_text('\n'.join(records))
     dpkg_opts = (f'--root={root}', f'--log={temp}/dpkg.log', '--force-script-chrootless')
-    subprocess.run(['dpkg', *dpkg_opts, '--install', test4], check=True)
+    subprocess.run(['dpkg', *dpkg_opts, '--install', previous], check=True)
     gnupg = temp / 'gnupg'
     gnupg.mkdir(mode=0o700)
     env = os.environ | {'GNUPGHOME': str(gnupg), 'LC_ALL': 'C'}
@@ -56,7 +66,7 @@ with tempfile.TemporaryDirectory() as temporary:
         web_root = temp / 'www'
         web_root.mkdir()
         repo = web_root / 'working'
-        subprocess.run([src / 'scripts/publish-apt', repo, fingerprint, test1], check=True, env=env)
+        subprocess.run([src / 'scripts/publish-apt', repo, fingerprint, artifact], check=True, env=env)
         repo.chmod(0o755)
         work = temp / 'work'
         work.mkdir()
@@ -104,7 +114,10 @@ with tempfile.TemporaryDirectory() as temporary:
 
         script.run = run
         candidate = script.available_version(config, script.installed_version(), 'testing')
-        assert candidate == '0.8.12~test1', candidate
+        assert candidate == target_version, candidate
+        metadata = script.catalog(config, 'testing')
+        assert metadata[0]['version'] == target_version and metadata[0]['notes']
+        assert script.installed_version() == previous_version
         with (dpkg / 'lock-frontend').open('a') as lock:
             fcntl.lockf(lock, fcntl.LOCK_EX)
             try:
@@ -112,15 +125,15 @@ with tempfile.TemporaryDirectory() as temporary:
                 raise AssertionError('La instalación avanzó pese al bloqueo')
             except script.UpdateError as error:
                 assert str(error) == 'apt_busy', error
-            assert script.installed_version() == '0.8.11~test4'
+            assert script.installed_version() == previous_version
         script.upgrade(config, candidate, print)
-        assert script.installed_version() == '0.8.12~test1'
-        print('APT autentica, respeta el bloqueo real de dpkg y completa la actualización TEST4 → TEST1.')
+        assert script.installed_version() == target_version
+        print(f'APT autentica, respeta el bloqueo real de dpkg y completa {previous_version} → {target_version}.')
 
         broken_source = temp / 'broken-source'
-        subprocess.run(['dpkg-deb', '-R', test1, broken_source], check=True)
+        subprocess.run(['dpkg-deb', '-R', artifact, broken_source], check=True)
         control = broken_source / 'DEBIAN/control'
-        control.write_text(control.read_text().replace('Version: 0.8.12~test1', 'Version: 0.8.12~test2'))
+        control.write_text(control.read_text().replace(f'Version: {target_version}\n', f'Version: {broken_version}\n', 1))
         postinst = broken_source / 'DEBIAN/postinst'
         postinst.write_text('#!/bin/sh\nprintf "%s\\n" "Fallo intencional de la prueba" >&2\nexit 42\n')
         broken_deb = temp / 'broken.deb'
@@ -132,7 +145,7 @@ with tempfile.TemporaryDirectory() as temporary:
         broken_work.mkdir()
         config = options_for(broken_work, broken_repo)
         candidate = script.available_version(config, script.installed_version(), 'testing')
-        assert candidate == '0.8.12~test2', candidate
+        assert candidate == broken_version, candidate
         try:
             script.upgrade(config, candidate, print)
             raise AssertionError('La instalación con postinst defectuoso fue aceptada')
@@ -140,8 +153,8 @@ with tempfile.TemporaryDirectory() as temporary:
             assert str(error) == 'installation_error', error
         audit = run('/usr/bin/dpkg', '--audit')
         assert 'encuentra' in audit.stdout, audit.stdout + audit.stderr
-        subprocess.run(['dpkg', *dpkg_opts, '--install', test1], check=True)
-        assert script.installed_version() == '0.8.12~test1'
+        subprocess.run(['dpkg', *dpkg_opts, '--install', artifact], check=True)
+        assert script.installed_version() == target_version
         print('APT informa el fallo de postinst y la reinstalación manual recupera TEST1.')
     finally:
         if server is not None:

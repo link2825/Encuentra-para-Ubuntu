@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""Compare old and new engines over identical synthetic indexes."""
+import argparse
+import csv
+import hashlib
+import datetime as dt
+import json
+import os
+from pathlib import Path
+import resource
+import shutil
+import sqlite3
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+
+
+def fixture(path, count):
+    with sqlite3.connect(path) as conn:
+        conn.executescript("""
+            CREATE TABLE files(root TEXT,path TEXT,name TEXT,norm TEXT,ext TEXT,modified REAL);
+            CREATE UNIQUE INDEX files_root_path ON files(root,path);
+            CREATE INDEX files_date ON files(modified DESC);
+        """)
+        suffixes = ('docx', 'pdf', 'flac', 'txt', 'jpg', 'mp4', 'ods', 'csv')
+        def rows():
+            for index in range(count):
+                ext = 'rare' if index == count - 1 else suffixes[index % len(suffixes)]
+                root = 'smb://synthetic.invalid/fixtures' if index % 4 == 1 else '/synthetic/fixtures'
+                name = f'{"factura" if index % 47 == 0 else "muestra"}-{index:06d}.{ext}'
+                modified = dt.datetime(2026, index % 12 + 1, index % 27 + 1).timestamp()
+                yield root, f'{root}/{name}', name, name, ext, modified
+        conn.executemany('INSERT INTO files VALUES (?,?,?,?,?,?)', rows())
+
+
+def worker(source, data, edition):
+    sys.path.insert(0, source)
+    os.environ['XDG_DATA_HOME'] = data
+    import engine
+    from contextlib import nullcontext
+    smart = edition != '0.8.13-1'
+    config = {'hide_technical': False}
+    cases = ('factura', 'pdf', 'word') + (('documentos word enero 2026', 'pdf en el nas', 'ext:rare', 'nombres duplicados') if smart else ())
+    measurements = []
+    for text in cases:
+        filters = engine.interpret(text)[0] if smart else engine.local_filters(text)
+        opened = engine.database()
+        with opened if smart else nullcontext(opened) as conn:
+            statements = []
+            conn.set_trace_callback(statements.append)
+            expected = engine.search(conn, config, filters, 100)
+            conn.set_trace_callback(None)
+            plans = [' / '.join(row[3] for row in conn.execute('EXPLAIN QUERY PLAN ' + sql))
+                     for sql in statements if sql.lstrip().upper().startswith(('SELECT', 'WITH'))]
+            clock, cpu = [], []
+            for _ in range(21):
+                start, start_cpu = time.perf_counter(), time.process_time()
+                result = engine.search(conn, config, filters, 100)
+                clock.append((time.perf_counter() - start) * 1000)
+                cpu.append((time.process_time() - start_cpu) * 1000)
+                assert result == expected
+        if not smart:
+            opened.close()
+        measurements.append([edition, text, len(result), round(statistics.median(clock), 3),
+                             round(sorted(clock)[19], 3), round(statistics.median(cpu), 3),
+                             round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 3),
+                             hashlib.sha256(json.dumps(expected).encode()).hexdigest(), ' | '.join(plans)])
+    print(json.dumps(measurements))
+
+
+def measure(previous, current, count, baseline=None):
+    with tempfile.TemporaryDirectory() as temporary:
+        work = Path(temporary)
+        original = work / 'synthetic.db'
+        fixture(original, count)
+        writer = csv.writer(sys.stdout, lineterminator='\n')
+        writer.writerow(('engine', 'query', 'returned', 'wall_p50_ms', 'wall_p95_ms', 'cpu_p50_ms', 'peak_rss_mib',
+                         'ordered_results_sha256', 'explain_query_plan'))
+        scripts = [(previous, '0.8.13-1')]
+        if baseline:
+            scripts.append((baseline, 'e81ba83'))
+        scripts.append((current, 'TEST1 optimizado'))
+        measured = {}
+        for source, edition in scripts:
+            profile = work / edition
+            data = profile / 'busca-ai'
+            data.mkdir(parents=True)
+            shutil.copyfile(original, data / 'files.db')
+            raw = subprocess.check_output([sys.executable, __file__, '--worker', source, str(profile), edition], text=True)
+            measured[edition] = json.loads(raw)
+            writer.writerows(measured[edition])
+        if baseline:
+            assert [(row[1], row[7]) for row in measured['e81ba83']] == [
+                (row[1], row[7]) for row in measured['TEST1 optimizado']
+            ], 'Los resultados ordenados del candidato cambiaron'
+
+
+if len(sys.argv) > 1 and sys.argv[1] == '--worker':
+    worker(*sys.argv[2:])
+else:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('stable', type=Path)
+    parser.add_argument('rows', type=int)
+    parser.add_argument('--baseline', type=Path)
+    args = parser.parse_args()
+    measure(str(args.stable.resolve()),
+            str(Path(__file__).resolve().parents[1] / 'packaging/usr/lib/encuentra'),
+            args.rows, str(args.baseline.resolve()) if args.baseline else None)
