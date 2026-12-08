@@ -11,6 +11,7 @@ import threading
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from pathlib import Path
 from urllib.parse import quote, unquote
 
@@ -75,6 +76,8 @@ class Encuentra(Adw.Application):
         super().__init__(application_id='local.encuentra.Gtk4', flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
         self.window = None
         self.pool = ThreadPoolExecutor(max_workers=3)
+        # Avoid concurrent GDaemonFile creation and finalization in GVfs metadata.
+        self.remote_metadata_pool = ThreadPoolExecutor(max_workers=1)
         self.generation = 0
         self.pending = 0
         self.files = []
@@ -122,11 +125,16 @@ class Encuentra(Adw.Application):
         ready(VERSION)
         return 0
 
-    def submit_background_job(self, function, *args):
-        future = self.pool.submit(function, *args)
+    def submit_background_job(self, function, *args, pool=None):
+        executor = self.pool if pool is None else pool
+        future = executor.submit(function, *args)
         self.background_jobs.add(future)
         future.add_done_callback(lambda result: GLib.idle_add(self.background_jobs.discard, result))
         return future
+
+    def submit_metadata(self, path, directory):
+        pool = self.remote_metadata_pool if engine.is_remote(path) else self.pool
+        return self.submit_background_job(self.read_metadata, path, directory, pool=pool)
 
     def check_background_update(self):
         state = get_status()
@@ -457,11 +465,10 @@ class Encuentra(Adw.Application):
             self.status.set_text('No se pudo abrir la ubicación: ' + str(exc))
 
     @staticmethod
-    def file_icon(path, directory, pixel_size=40):
-        file = Encuentra.file_ref(path)
+    def file_icon(name, directory, pixel_size=40):
         try:
-            content_type, _ = Gio.content_type_guess(file.get_basename() or '', None)
-            icon = Gio.content_type_get_icon('inode/directory' if directory else content_type)
+            content_type = 'inode/directory' if directory else Gio.content_type_guess(name, None)[0]
+            icon = Gio.content_type_get_icon(content_type)
             img = Gtk.Image.new_from_gicon(icon)
         except (GLib.Error, ValueError, TypeError):
             img = Gtk.Image.new_from_icon_name('folder-symbolic' if directory else 'text-x-generic-symbolic')
@@ -472,7 +479,7 @@ class Encuentra(Adw.Application):
         row = Gtk.Box(spacing=10)
         row.add_css_class('file-row')
         row.encuentra_path = path
-        row.append(self.file_icon(path, directory, 42))
+        row.append(self.file_icon(name, directory, 42))
         text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         text.set_hexpand(True)
         text.set_size_request(240, -1)
@@ -496,7 +503,7 @@ class Encuentra(Adw.Application):
             label.add_css_class('metadata')
             dates.append(label)
         row.append(dates)
-        task = self.submit_background_job(self.read_metadata, path, directory)
+        task = self.submit_metadata(path, directory)
         def update_row(future):
             if row.get_parent() is not None:
                 try:
@@ -563,7 +570,7 @@ class Encuentra(Adw.Application):
         serial = self.metadata_serial
         while child := self.details.get_first_child():
             self.details.remove(child)
-        self.details.append(self.file_icon(path, directory, 76))
+        self.details.append(self.file_icon(name, directory, 76))
         self.details.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
         info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
         info.set_hexpand(True)
@@ -600,7 +607,7 @@ class Encuentra(Adw.Application):
                 section.remove_css_class('selected')
                 if getattr(section, 'encuentra_path', None) == path:
                     section.add_css_class('selected')
-        future = self.submit_background_job(self.read_metadata, path, directory)
+        future = self.submit_metadata(path, directory)
         future.add_done_callback(lambda f: GLib.idle_add(self.metadata_ready, serial, meta, f))
 
     @staticmethod
@@ -1019,7 +1026,7 @@ class Encuentra(Adw.Application):
         database = engine.DATA / 'files.db'
         if not database.is_file():
             return 'Sin indexación registrada'
-        with sqlite3.connect(database.as_uri() + '?mode=ro', uri=True, timeout=0.5) as conn:
+        with closing(sqlite3.connect(database.as_uri() + '?mode=ro', uri=True, timeout=0.5)) as conn:
             count = conn.execute('SELECT COUNT(*) FROM files').fetchone()[0]
             newest = conn.execute('SELECT MAX(updated) FROM scans').fetchone()[0]
         when = dt.datetime.fromtimestamp(newest).strftime('%d/%m/%Y %H:%M') if newest else 'sin indexación registrada'
@@ -1063,6 +1070,7 @@ def main():
             result = app.run(sys.argv)
         finally:
             app.pool.shutdown(wait=True)
+            app.remote_metadata_pool.shutdown(wait=True)
     if app.resume_after_update:
         # Replace the process after closing the GTK connection and releasing
         # the lock. The waiting process cannot block the privileged updater.

@@ -1,5 +1,12 @@
 # Historial de versiones
 
+## 0.8.14~test1
+
+### Correcciones de errores
+
+- Calcula los iconos a partir del nombre indexado y procesa los metadatos SMB/GVfs en un trabajador independiente. Las búsquedas y las consultas locales conservan su paralelismo.
+- Cierra las conexiones SQLite después de las búsquedas, la indexación y la consulta del estado del índice. Evita que los descriptores queden abiertos a la espera del recolector de Python.
+
 ## 0.8.13-1
 
 ### Nuevas funcionalidades

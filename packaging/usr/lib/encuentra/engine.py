@@ -6,6 +6,7 @@ import os
 import re
 import sqlite3
 import unicodedata
+from contextlib import closing, contextmanager
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -39,15 +40,17 @@ def mount_for(path):
 
 def is_remote(path):return path.startswith(('smb://','google-drive://'))
 
+@contextmanager
 def database():
-    DATA.mkdir(parents=True,exist_ok=True)
-    conn=sqlite3.connect(DATA/'files.db',timeout=15)
-    conn.execute('PRAGMA journal_mode=WAL')
-    conn.executescript('''CREATE TABLE IF NOT EXISTS files(root TEXT,path TEXT,name TEXT,norm TEXT,ext TEXT,modified REAL);
-    CREATE UNIQUE INDEX IF NOT EXISTS files_root_path ON files(root,path);
-    CREATE INDEX IF NOT EXISTS files_date ON files(modified DESC);
-    CREATE TABLE IF NOT EXISTS scans(root TEXT PRIMARY KEY,updated REAL,status TEXT);''')
-    return conn
+    DATA.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(DATA / 'files.db', timeout=15)) as conn, conn:
+        conn.execute('PRAGMA journal_mode=WAL')
+        conn.executescript('''CREATE TABLE IF NOT EXISTS files(root TEXT,path TEXT,name TEXT,norm TEXT,ext TEXT,modified REAL);
+        CREATE UNIQUE INDEX IF NOT EXISTS files_root_path ON files(root,path);
+        CREATE INDEX IF NOT EXISTS files_date ON files(modified DESC);
+        CREATE TABLE IF NOT EXISTS scans(root TEXT PRIMARY KEY,updated REAL,status TEXT);''')
+        yield conn
+
 
 def local_filters(query,today=None):
     today=today or dt.date.today(); q=normalize(query)
