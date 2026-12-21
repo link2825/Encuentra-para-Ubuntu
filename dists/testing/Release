@@ -1,0 +1,20 @@
+Valid-Until: Mon, 28 Dec 2026 04:07:09 +0000
+Architectures: all
+Codename: testing
+Components: main
+Date: Mon, 21 Dec 2026 04:07:09 +0000
+Label: Encuentra
+Origin: Encuentra
+Suite: testing
+MD5Sum:
+ ac2fa70d00b701ec2c6927d19950aeeb             2568 main/binary-all/Packages
+ 9dbdcc12b7144bc1b6af853e901be77e             1194 main/binary-all/Packages.gz
+SHA1:
+ 568c4fe1dcaa401d74453b8d4d95777f69f62c29             2568 main/binary-all/Packages
+ 4dc2125bec01324047806cac3ca1e586f2e34f53             1194 main/binary-all/Packages.gz
+SHA256:
+ b85f4257e593c559e68ab62bfced1d1e005400a5d4230929dec63062a63ce6af             2568 main/binary-all/Packages
+ 3301106cfec97956fbfdfb29792bd5321dc529b4c776ccff00dc06ce6029433d             1194 main/binary-all/Packages.gz
+SHA512:
+ 51e2c5ea39a12911edc802021ece68d325465a60c60c9cec5c6409b21734b70dfb9d9fb09f1795d9018d22b8134b018d6e6bea4247c6c7fb52e0a2e85076b8ad             2568 main/binary-all/Packages
+ 9e7ffe75249dbb2cf7bf997adddf896e27382dcaff1757ef0a5abf4cba36138026e7139fdaa1a5828eba43f586c5ebcf13c4701c99ae19422baf921e8594ae58             1194 main/binary-all/Packages.gz

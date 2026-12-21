@@ -1,0 +1,44 @@
+Package: encuentra
+Architecture: all
+Version: 0.8.14~test4-4
+Priority: optional
+Section: utils
+Maintainer: Encuentra
+Depends: python3 (>= 3.10), python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1, apt (>= 3.2), python3-apt, pkexec, libnotify-bin, systemd, init-system-helpers
+Suggests: ffmpeg, python3-pil, python3-regex, smbclient
+Conflicts: busca-ai
+Replaces: busca-ai
+Filename: pool/testing/encuentra_0.8.14-test4-4_all.deb
+Size: 460074
+MD5sum: 2338431dfada2acf74c2e199bbee8207
+SHA1: 5eeff2e445e98e62123cdd25b55ce3c47f69d3b8
+SHA256: 0a57aec56df7d891b5a1c280f641f25aacd9806899d69173f08dd06a6244ff54
+SHA512: 5adea7bf48ac3e9c5febd4b3daa69d2ef66d7fc289510251314defca9565ccbb68e73147ae6dce7640c1491ed9d3ca025903ede4cbf03273c491c250a63426a9
+Description: Encuentra GTK4 - buscador local y de montajes de red
+ Buscador de archivos, aplicaciones y carpetas con motor SQLite existente.
+ Incluye configuracion, accesos directos y menu contextual de pegado.
+X-Encuentra-Notes: {"version": "0.8.14~test4-4", "sections": [{"title": "Mejoras", "items": ["Agrupa las nuevas carpetas SMB. Al cerrar Configuración, permite indexarlas inmediatamente o esperar el repaso programado."]}]}
+
+Package: encuentra
+Architecture: all
+Version: 0.8.14~test5
+Priority: optional
+Section: utils
+Maintainer: Encuentra
+Depends: python3 (>= 3.10), python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1, apt (>= 3.2), python3-apt, pkexec, libnotify-bin, systemd, init-system-helpers
+Suggests: ffmpeg, python3-pil, python3-regex, smbclient
+Conflicts: busca-ai
+Replaces: busca-ai
+Filename: pool/testing/encuentra_0.8.14-test5_all.deb
+Size: 460580
+MD5sum: 7454312d689a3dbdafbd88d01c38d644
+SHA1: 6bcbf373d73cab5c8a9ed5551d5d54da8af90931
+SHA256: e972caf3f16c0de45c4e88d6c37401997c7198f1468fddff5088380d1f34ca98
+SHA512: 1dbb2a413a062789c4c7a0a673e80d83d1f3b6c005c10b09308a4e0f545ce8aca18b43aba301e3db188994146d01a08e6e683e389a36d9f634d6f9ecbe46c310
+Description: Encuentra GTK4 - buscador local y de montajes de red
+ Buscador de archivos, aplicaciones y carpetas con motor SQLite existente.
+ Incluye configuracion, accesos directos y menu contextual de pegado.
+X-Encuentra-Notes: {"version": "0.8.14~test5", "sections": [{"title": "Correcciones de errores", "items": ["Añade una versión puente para que TEST4-4 pueda actualizar por el canal de pruebas.", "El canal de pruebas admite revisiones Debian y candidatos que ordenan después de TEST5 y antes de la versión estable."]}]}
+X-Encuentra-Published: 2026-12-21T04:03:56+00:00
+X-Encuentra-Release: https://github.com/link2825/Encuentra-para-Ubuntu/releases/tag/v0.8.14-test5
+
