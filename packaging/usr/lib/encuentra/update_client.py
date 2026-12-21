@@ -18,6 +18,7 @@ import gi
 gi.require_version('Gtk', '4.0')
 gi.require_version('Adw', '1')
 from gi.repository import Adw, Gio, GLib, Gtk, Pango
+from process_identity import set_process_name
 
 STATE = Path('/var/lib/encuentra-updates')
 USER_STATE = Path(os.environ.get('XDG_STATE_HOME', Path.home() / '.local/state')) / 'encuentra'
@@ -673,6 +674,7 @@ def resume_background(reopen=False):
 if __name__ == '__main__':
     if os.geteuid() == 0:
         raise SystemExit(1)
+    set_process_name()
     if len(sys.argv) == 3 and sys.argv[1] == '--install':
         raise SystemExit(InstallProgress(sys.argv[2]).run([sys.argv[0]]))
     if '--resume-background' in sys.argv[1:]:

@@ -19,9 +19,11 @@ from urllib.parse import quote, unquote
 import gi
 gi.require_version('Gtk', '4.0')
 gi.require_version('Adw', '1')
-from gi.repository import Gtk, Adw, Gio, GLib, Gdk, Pango
+gi.require_version('GioUnix', '2.0')
+from gi.repository import Gtk, Adw, Gio, GioUnix, GLib, Gdk, Pango
 import engine
 from local_monitor import LocalMonitor
+from process_identity import set_process_name
 from smb_index import SMBIndex, repass_minutes
 from smart_search import QueryError, VOCAB
 from update_client import (APP_LOCK, USER_STATE, UpdatesGroup, display_version, get_status,
@@ -276,7 +278,9 @@ class Encuentra(Adw.Application):
         main = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         main.set_margin_top(12); main.set_margin_bottom(12)
         main.set_margin_start(14); main.set_margin_end(14)
-        self.window.set_content(main)
+        self.toasts = Adw.ToastOverlay()
+        self.toasts.set_child(main)
+        self.window.set_content(self.toasts)
         header = Gtk.Box(spacing=10)
         main.append(header)
         header.append(Gtk.Label(label='⌕ Encuentra'))
@@ -620,13 +624,22 @@ class Encuentra(Adw.Application):
     def file_ref(path):
         return Gio.File.new_for_uri(path) if '://' in path else Gio.File.new_for_path(path)
 
-    def clipboard_path(self, path):
-        Gdk.Display.get_default().get_clipboard().set_text(unquote(path))
+    def clipboard_folder_path(self, path, directory):
+        file = self.file_ref(path)
+        folder = file if directory else (file.get_parent() or file)
+        self.window.get_clipboard().set(folder.get_path() or folder.get_uri())
+        self.toasts.add_toast(Adw.Toast(title='Ruta de la carpeta copiada'))
 
     def clipboard_file(self, path):
         uri = self.file_ref(path).get_uri()
-        provider = Gdk.ContentProvider.new_for_bytes('text/uri-list', GLib.Bytes.new((uri + '\r\n').encode()))
-        Gdk.Display.get_default().get_clipboard().set_content(provider)
+        uris = Gdk.ContentProvider.new_for_bytes(
+            'text/uri-list', GLib.Bytes.new((uri + '\r\n').encode()))
+        nautilus = Gdk.ContentProvider.new_for_bytes(
+            'x-special/gnome-copied-files', GLib.Bytes.new(('copy\n' + uri).encode()))
+        provider = Gdk.ContentProvider.new_union([uris, nautilus])
+        copied = self.window.get_clipboard().set_content(provider)
+        message = 'Listo para pegar en Archivos' if copied else 'No se pudo copiar al portapapeles'
+        self.toasts.add_toast(Adw.Toast(title=message))
 
     def open_location(self, path):
         try:
@@ -641,6 +654,26 @@ class Encuentra(Adw.Application):
                 Gio.AppInfo.launch_default_for_uri(parent.get_uri(), None)
         except (GLib.Error, OSError, ValueError) as exc:
             self.status.set_text('No se pudo abrir la ubicación: ' + str(exc))
+
+    def open_properties(self, path):
+        file_manager = 'org.freedesktop.FileManager1'
+        file = self.file_ref(path)
+        app_info = GioUnix.DesktopAppInfo.new('org.gnome.Nautilus.desktop')
+        context = self.window.get_display().get_app_launch_context()
+        startup_id = context.get_startup_notify_id(app_info, [file]) if app_info else None
+
+        def finished(connection, result):
+            try:
+                connection.call_finish(result)
+            except GLib.Error:
+                if startup_id:
+                    context.launch_failed(startup_id)
+                self.toasts.add_toast(Adw.Toast(title='No se pudieron abrir las propiedades'))
+
+        self.get_dbus_connection().call(
+            file_manager, '/org/freedesktop/FileManager1', file_manager,
+            'ShowItemProperties', GLib.Variant('(ass)', ([file.get_uri()], startup_id or '')),
+            None, Gio.DBusCallFlags.NONE, -1, None, finished)
 
     @staticmethod
     def file_icon(name, directory, pixel_size=40):
@@ -704,8 +737,8 @@ class Encuentra(Adw.Application):
         for label, icon_name, callback in (
             ('Abrir ubicación del archivo', 'folder-open-symbolic', lambda: self.open_location(path)),
             ('Copiar', 'edit-copy-symbolic', lambda: self.clipboard_file(path)),
-            ('Copiar ruta del archivo', 'insert-link-symbolic', lambda: self.clipboard_path(path)),
-            ('Propiedades del archivo…', 'dialog-information-symbolic', lambda: self.select_file(path, name, directory)),
+            ('Copiar ruta de la carpeta', 'insert-link-symbolic', lambda: self.clipboard_folder_path(path, directory)),
+            ('Propiedades del archivo…', 'dialog-information-symbolic', lambda: self.open_properties(path)),
         ):
             btn = Gtk.Button()
             btn.add_css_class('flat')
@@ -762,9 +795,9 @@ class Encuentra(Adw.Application):
         route.set_hexpand(True)
         route.add_css_class('file-path')
         pathline.append(route)
-        copy = Gtk.Button(icon_name='edit-copy-symbolic', tooltip_text='Copiar ruta')
+        copy = Gtk.Button(icon_name='edit-copy-symbolic', tooltip_text='Copiar ruta de la carpeta')
         copy.add_css_class('flat')
-        copy.connect('clicked', lambda *_: self.clipboard_path(path))
+        copy.connect('clicked', lambda *_: self.clipboard_folder_path(path, directory))
         pathline.append(copy)
         info.append(pathline)
         meta = Gtk.Label(label='Consultando tamaño y fechas…', xalign=0, wrap=True)
@@ -1423,6 +1456,7 @@ def write_progress(done, total, path, folder, files, *, ticket='', finished=Fals
 def main():
     if os.geteuid() == 0:
         return 1
+    set_process_name()
     # The GUI and every index worker hold a shared lock for their lifetime.
     try:
         lock = APP_LOCK.open()

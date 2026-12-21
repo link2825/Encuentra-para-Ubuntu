@@ -4,11 +4,11 @@
 
 Encuentra is a desktop search tool for Ubuntu. Use one search bar to open installed applications and find **files and folders** on your computer, on a **NAS over SMB/GVfs**, or on an existing **rclone mount**. Its SQLite index stores names, paths, and modification times.
 
-**Stable release 0.8.14** · Ubuntu 26.04 · GTK 4 and libadwaita
+**Stable release 0.8.15-2** · Ubuntu 26.04 · GTK 4 and libadwaita
 
-[Download DEB](https://github.com/link2825/Encuentra-para-Ubuntu/releases/download/v0.8.14/encuentra_0.8.14_all.deb) · [SHA-256](https://github.com/link2825/Encuentra-para-Ubuntu/releases/download/v0.8.14/SHA256SUMS) · [Release notes](https://github.com/link2825/Encuentra-para-Ubuntu/releases/tag/v0.8.14) · [Signed APT repository](https://link2825.github.io/Encuentra-para-Ubuntu/)
+[Download DEB](https://github.com/link2825/Encuentra-para-Ubuntu/releases/download/v0.8.15-2/encuentra_0.8.15-2_all.deb) · [SHA-256](https://github.com/link2825/Encuentra-para-Ubuntu/releases/download/v0.8.15-2/SHA256SUMS) · [Release notes](https://github.com/link2825/Encuentra-para-Ubuntu/releases/tag/v0.8.15-2) · [Signed APT repository](https://link2825.github.io/Encuentra-para-Ubuntu/)
 
-[![0.8.14 DEB downloads on GitHub Releases](https://img.shields.io/github/downloads/link2825/Encuentra-para-Ubuntu/v0.8.14/encuentra_0.8.14_all.deb?label=DEB%20downloads)](https://github.com/link2825/Encuentra-para-Ubuntu/releases/tag/v0.8.14)
+[![0.8.15-2 DEB downloads on GitHub Releases](https://img.shields.io/github/downloads/link2825/Encuentra-para-Ubuntu/v0.8.15-2/encuentra_0.8.15-2_all.deb?label=DEB%20downloads)](https://github.com/link2825/Encuentra-para-Ubuntu/releases/tag/v0.8.15-2)
 
 ![Encuentra search results for an installed app, the app store, and files](docs/capturas/0.8.14/02-busqueda-unificada.png)
 
@@ -33,11 +33,11 @@ Download the DEB and `SHA256SUMS` to the same directory, then run:
   printf '%s\n' '========== BEGIN RESULT =========='
   trap 'printf "%s\n" "========== END RESULT =========="' EXIT
   sha256sum --check SHA256SUMS
-  sudo apt install ./encuentra_0.8.14_all.deb
+  sudo apt install ./encuentra_0.8.15-2_all.deb
 )
 ```
 
-Use the authenticity guide to check the package against the signed index. Once the [stable source](docs/ACTUALIZACIONES.md#activar-actualizaciones-desde-github) is configured, you can read the release notes in Settings and install updates manually or let systemd install them when automatic installation is enabled. The default check interval is 24 hours. [Authenticity verification](docs/VERIFICACION-0.8.14.md)
+Use the authenticity guide to check the package against the signed index. Once the [stable source](docs/ACTUALIZACIONES.md#activar-actualizaciones-desde-github) is configured, you can read the release notes in Settings and install updates manually or let systemd install them when automatic installation is enabled. The default check interval is 24 hours. [Authenticity verification](docs/VERIFICACION-0.8.15-2.md)
 
 ## Screenshots
 

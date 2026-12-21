@@ -1,5 +1,15 @@
 # Historial de versiones
 
+## 0.8.15-2
+
+### Correcciones de errores
+
+- «Copiar ruta de la carpeta» copia la ubicación que contiene el archivo en rutas locales y SMB.
+- «Propiedades del archivo» abre el diálogo de propiedades del gestor de archivos.
+- Mejora la integración de «Copiar» con Archivos y confirma qué se ha copiado al portapapeles.
+- Identifica los procesos de usuario de la aplicación como Encuentra en las listas de procesos de Linux.
+- Asocia la aplicación residente y el notificador con el icono de Encuentra mediante el identificador de escritorio.
+
 ## 0.8.14
 
 ### Mejoras

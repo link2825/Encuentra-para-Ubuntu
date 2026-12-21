@@ -17,7 +17,7 @@ update_client.REPOSITORY_CONFIG = Path('/nonexistent-encuentra-test-config')
 engine.DATA.mkdir(parents=True, exist_ok=True)
 folder = engine.DATA.parent / 'documentos'
 folder.mkdir()
-file = folder / 'Informe local.txt'
+file = folder / 'Informe 100%20 local.txt'
 file.write_text('fixture')
 engine.CONFIG.write_text(json.dumps({'roots': [{'path': str(folder)}]}))
 assert engine.scan()
@@ -191,10 +191,54 @@ app.files = matches
 app.render()
 rows = [widget for widget in app._walk(app.sections) if getattr(widget, 'encuentra_path', None)]
 assert len(rows) == 1
-assert any(isinstance(widget, Gtk.MenuButton) for widget in app._walk(rows[0]))
+menu = next(widget for widget in app._walk(rows[0]) if isinstance(widget, Gtk.MenuButton))
+clipboard = window.get_clipboard()
+
+
+def copy_from_menu(label):
+    actions = menu.get_popover().get_child()
+    button = next(button for button in app._walk(actions)
+                  if isinstance(button, Gtk.Button)
+                  and button.get_child().get_last_child().get_label() == label)
+    button.emit('clicked')
+
+
+def read_clipboard_text():
+    values = []
+    clipboard.read_text_async(None, lambda source, result: values.append(source.read_text_finish(result)))
+    deadline = time.monotonic() + 2
+    while not values and time.monotonic() < deadline:
+        context.iteration(False)
+        time.sleep(.005)
+    assert values, 'El portapapeles no devolvió texto'
+    return values[0]
+
+
+copy_from_menu('Copiar ruta de la carpeta')
+assert read_clipboard_text() == str(folder)
+copy_from_menu('Copiar')
+formats = clipboard.get_formats()
+assert formats.contain_mime_type('text/uri-list')
+assert formats.contain_mime_type('x-special/gnome-copied-files')
 app.select_file(str(file), file.name, False)
 assert app.details.get_visible() and app.selected_file is not None
 assert rows[0].has_css_class('selected')
+with patch.object(app, 'get_dbus_connection') as get_connection:
+    copy_from_menu('Propiedades del archivo…')
+    args = get_connection.return_value.call.call_args.args
+    assert args[:4] == ('org.freedesktop.FileManager1', '/org/freedesktop/FileManager1',
+                        'org.freedesktop.FileManager1', 'ShowItemProperties')
+    assert args[4].unpack()[0] == [file.as_uri()]
+assert app.details.get_visible() and app.selected_file == str(file)
+copy_path = next(widget for widget in app._walk(app.details)
+                 if isinstance(widget, Gtk.Button) and widget.get_tooltip_text() == 'Copiar ruta de la carpeta')
+copy_path.emit('clicked')
+assert read_clipboard_text() == str(folder)
+app.clipboard_folder_path(str(folder), True)
+assert read_clipboard_text() == str(folder)
+remote_folder = 'smb://equipo-de-prueba/documentos/Actas%20%23'
+app.clipboard_folder_path(f'{remote_folder}/informe.pdf', False)
+assert read_clipboard_text() == remote_folder
 app.select_file(str(file), file.name, False)
 assert not app.details.get_visible() and app.selected_file is None
 assert not rows[0].has_css_class('selected')

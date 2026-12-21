@@ -1,2 +1,22 @@
 #!/bin/sh
-exec /usr/bin/python3 /usr/lib/encuentra/gui_gtk4.py "$@"
+program=/usr/lib/encuentra/gui_gtk4.py
+if [ "${1:-}" = --notifications ]; then
+    program=/usr/lib/encuentra/update_client.py
+    shift
+fi
+
+# Desktop launchers may already place Encuentra in an application unit.
+# Reopening after an update can inherit a different group.
+app_id=local.encuentra.Gtk4
+case "$(cat /proc/self/cgroup 2>/dev/null)" in
+    */app.slice/app-*"$app_id"*.scope|*/app.slice/app-*"$app_id"*.service)
+        exec /usr/bin/python3 "$program" "$@"
+        ;;
+esac
+
+if [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -S "$XDG_RUNTIME_DIR/systemd/private" ] &&
+   /usr/bin/systemctl --user show -p Version --value >/dev/null 2>&1; then
+    exec /usr/bin/systemd-run --user --scope --quiet --collect --expand-environment=no \
+        --slice=app.slice --unit="app-$app_id-$$.scope" -- /usr/bin/python3 "$program" "$@"
+fi
+exec /usr/bin/python3 "$program" "$@"

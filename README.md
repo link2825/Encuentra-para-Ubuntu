@@ -4,11 +4,11 @@
 
 Encuentra es un buscador de escritorio para Ubuntu. Desde una sola barra puedes abrir aplicaciones instaladas y localizar **archivos y carpetas** en el equipo, en un **NAS por SMB/GVfs** o en ubicaciones ya montadas con **rclone**. El índice SQLite guarda nombres, rutas y fechas de modificación.
 
-**Versión estable 0.8.14** · Ubuntu 26.04 · GTK 4 y libadwaita
+**Versión estable 0.8.15-2** · Ubuntu 26.04 · GTK 4 y libadwaita
 
-[Descargar DEB](https://github.com/link2825/Encuentra-para-Ubuntu/releases/download/v0.8.14/encuentra_0.8.14_all.deb) · [SHA-256](https://github.com/link2825/Encuentra-para-Ubuntu/releases/download/v0.8.14/SHA256SUMS) · [Notas de lanzamiento](https://github.com/link2825/Encuentra-para-Ubuntu/releases/tag/v0.8.14) · [Repositorio APT firmado](https://link2825.github.io/Encuentra-para-Ubuntu/)
+[Descargar DEB](https://github.com/link2825/Encuentra-para-Ubuntu/releases/download/v0.8.15-2/encuentra_0.8.15-2_all.deb) · [SHA-256](https://github.com/link2825/Encuentra-para-Ubuntu/releases/download/v0.8.15-2/SHA256SUMS) · [Notas de lanzamiento](https://github.com/link2825/Encuentra-para-Ubuntu/releases/tag/v0.8.15-2) · [Repositorio APT firmado](https://link2825.github.io/Encuentra-para-Ubuntu/)
 
-[![Descargas del DEB 0.8.14 en GitHub Releases](https://img.shields.io/github/downloads/link2825/Encuentra-para-Ubuntu/v0.8.14/encuentra_0.8.14_all.deb?label=descargas%20del%20DEB)](https://github.com/link2825/Encuentra-para-Ubuntu/releases/tag/v0.8.14)
+[![Descargas del DEB 0.8.15-2 en GitHub Releases](https://img.shields.io/github/downloads/link2825/Encuentra-para-Ubuntu/v0.8.15-2/encuentra_0.8.15-2_all.deb?label=descargas%20del%20DEB)](https://github.com/link2825/Encuentra-para-Ubuntu/releases/tag/v0.8.15-2)
 
 ![Aplicación instalada, tienda y archivos en una búsqueda de Encuentra](docs/capturas/0.8.14/02-busqueda-unificada.png)
 
@@ -33,11 +33,11 @@ Descarga el DEB y `SHA256SUMS` en la misma carpeta y ejecuta:
   printf '%s\n' '========== INICIO DEL RESULTADO =========='
   trap 'printf "%s\n" "========== FIN DEL RESULTADO =========="' EXIT
   sha256sum --check SHA256SUMS
-  sudo apt install ./encuentra_0.8.14_all.deb
+  sudo apt install ./encuentra_0.8.15-2_all.deb
 )
 ```
 
-La guía de autenticidad explica cómo comprobar el paquete contra el índice firmado. Una vez configurado el [origen estable](docs/ACTUALIZACIONES.md#activar-actualizaciones-desde-github), puedes consultar novedades en Configuración e instalar manualmente o dejar que systemd haga la instalación cuando esté habilitada. El intervalo normal de comprobación es de 24 horas. [Verificación de autenticidad](docs/VERIFICACION-0.8.14.md)
+La guía de autenticidad explica cómo comprobar el paquete contra el índice firmado. Una vez configurado el [origen estable](docs/ACTUALIZACIONES.md#activar-actualizaciones-desde-github), puedes consultar novedades en Configuración e instalar manualmente o dejar que systemd haga la instalación cuando esté habilitada. El intervalo normal de comprobación es de 24 horas. [Verificación de autenticidad](docs/VERIFICACION-0.8.15-2.md)
 
 ## Capturas de pantalla
 
