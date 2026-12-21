@@ -1,5 +1,15 @@
 # Historial de versiones
 
+## 0.8.15-3
+
+### Correcciones de errores
+
+- Usa el gestor de archivos disponible para abrir las propiedades en sistemas sin Nautilus.
+
+- «Copiar ruta de la carpeta» copia la carpeta que contiene el archivo, en rutas locales y SMB.
+- «Copiar» confirma el contenido copiado y permite pegar el archivo en Archivos.
+- Encuentra y su notificador se identifican con su nombre e icono en Recursos.
+
 ## 0.8.15-2
 
 ### Correcciones de errores

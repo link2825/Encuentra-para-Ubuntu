@@ -658,7 +658,11 @@ class Encuentra(Adw.Application):
     def open_properties(self, path):
         file_manager = 'org.freedesktop.FileManager1'
         file = self.file_ref(path)
-        app_info = GioUnix.DesktopAppInfo.new('org.gnome.Nautilus.desktop')
+        try:
+            app_info = GioUnix.DesktopAppInfo.new('org.gnome.Nautilus.desktop')
+        except TypeError:
+            # PyGObject raises when the nullable constructor returns NULL.
+            app_info = None
         context = self.window.get_display().get_app_launch_context()
         startup_id = context.get_startup_notify_id(app_info, [file]) if app_info else None
 

@@ -229,6 +229,9 @@ with patch.object(app, 'get_dbus_connection') as get_connection:
     assert args[:4] == ('org.freedesktop.FileManager1', '/org/freedesktop/FileManager1',
                         'org.freedesktop.FileManager1', 'ShowItemProperties')
     assert args[4].unpack()[0] == [file.as_uri()]
+    with patch.object(gui_gtk4.GioUnix.DesktopAppInfo, 'new', side_effect=TypeError):
+        copy_from_menu('Propiedades del archivo…')
+        assert get_connection.return_value.call.call_args.args[4].unpack() == ([file.as_uri()], '')
 assert app.details.get_visible() and app.selected_file == str(file)
 copy_path = next(widget for widget in app._walk(app.details)
                  if isinstance(widget, Gtk.Button) and widget.get_tooltip_text() == 'Copiar ruta de la carpeta')
