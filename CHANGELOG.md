@@ -1,5 +1,19 @@
 # Historial de versiones
 
+## 0.8.14
+
+### Mejoras
+
+- Amplía la búsqueda inteligente con filtros de tamaño, fecha, extensión y nombre de archivo.
+- Mantiene el índice local al día y agrupa las nuevas ubicaciones SMB para indexarlas juntas o esperar el repaso programado.
+- Muestra el avance de los recorridos manuales y el resumen de ubicaciones y metadatos en Configuración.
+
+### Correcciones de errores
+
+- Conserva las entradas del índice cuando un recorrido queda incompleto. «Indexar todas» retira las entradas de ubicaciones eliminadas de Configuración.
+- Aísla las consultas a la tienda Snap y mejora el contraste y la legibilidad de la interfaz.
+- Mejora la presentación de las actualizaciones y admite revisiones Debian en el canal de pruebas.
+
 ## 0.8.14~test5
 
 ### Correcciones de errores
