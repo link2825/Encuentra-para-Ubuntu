@@ -27,6 +27,11 @@ class UnitTests(unittest.TestCase):
         self.assertEqual(updater.newer_version(['0.8.12-10'], '0.8.13', 'stable'), '')
         self.assertEqual(updater.newer_version(['0.8.12~test2'], '0.8.12~test1', 'testing'),
                          '0.8.12~test2')
+        transition = ('0.8.14~test4-4', '0.8.14~test4-6', '0.8.14~test5', '0.8.14~test5+rc1')
+        for previous, target in zip(transition, transition[1:]):
+            self.assertEqual(updater.newer_version([target], previous, 'testing'), target)
+            self.assertFalse(updater.allowed_version(target, 'stable'))
+        self.assertEqual(updater.newer_version(['0.8.14'], transition[-1], 'stable'), '0.8.14')
 
     def test_schedule(self):
         self.assertFalse(updater.is_due(100000 + 86399, 100000, 24))
@@ -132,7 +137,7 @@ class AptTests(unittest.TestCase):
         keys = subprocess.check_output([*gpg, '--with-colons', '--list-keys'], env=cls.env, text=True)
         fingerprint = next(line.split(':')[9] for line in keys.splitlines() if line.startswith('fpr:'))
         packages = []
-        for version in ('0.8.10-2', '0.8.12-1', '0.8.20~test1'):
+        for version in ('0.8.10-2', '0.8.12-1', '0.8.20~test1-4', '0.8.20~test1+rc1'):
             build = cls.root / 'package' / 'DEBIAN'
             build.mkdir(parents=True, exist_ok=True)
             (build / 'control').write_text(
@@ -168,7 +173,9 @@ class AptTests(unittest.TestCase):
                          '0.8.12-1')
         self.assertEqual(updater.available_version(self.options('stable'), '0.8.13', 'stable'), '')
         self.assertEqual(updater.available_version(self.options('testing'), '0.8.12-1', 'testing'),
-                         '0.8.20~test1')
+                         '0.8.20~test1+rc1')
+        self.assertEqual([entry['version'] for entry in updater.catalog(self.options('testing'), 'testing')],
+                         ['0.8.20~test1+rc1', '0.8.20~test1-4'])
 
     def test_authenticated_release_notes_and_missing_history(self):
         stable = updater.catalog(self.options('stable'), 'stable')

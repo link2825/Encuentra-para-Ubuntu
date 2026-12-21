@@ -23,7 +23,7 @@ test ! -e "$output"
 stage=$(mktemp -d "$parent/.encuentra-apt.XXXXXX")
 trap 'rm -r "$stage"; printf "%s\n" "========== FIN DEL RESULTADO =========="' EXIT
 stable_pattern='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$'
-testing_pattern='^[0-9]+\.[0-9]+\.[0-9]+[~-](test|alpha|beta|rc)[0-9]+$'
+testing_pattern='^[0-9]+\.[0-9]+\.[0-9]+[~-](test[0-9]+(\+rc[0-9]+)?|(alpha|beta|rc)[0-9]+)(-[0-9]+)?$'
 mkdir -p "$stage/pool/"{stable,testing}
 declare -A versions=()
 for package in "$@"; do

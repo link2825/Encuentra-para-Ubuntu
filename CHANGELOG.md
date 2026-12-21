@@ -1,5 +1,12 @@
 # Historial de versiones
 
+## 0.8.14~test5
+
+### Correcciones de errores
+
+- Añade una versión puente para que TEST4-4 pueda actualizar por el canal de pruebas.
+- El canal de pruebas admite revisiones Debian y candidatos que ordenan después de TEST5 y antes de la versión estable.
+
 ## 0.8.14~test4-6
 
 ### Correcciones de errores

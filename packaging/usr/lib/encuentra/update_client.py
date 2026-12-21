@@ -87,6 +87,9 @@ def get_status():
 
 
 def display_version(version):
+    candidate = re.fullmatch(r'(.+)[~-]test[0-9]+\+rc([0-9]+)(?:-[0-9]+)?', version)
+    if candidate:
+        return f'{candidate[1]} RC{candidate[2]}'
     return re.sub(r'[~-](test|alpha|beta|rc)([0-9]+)(?:-[0-9]+)?$',
                   lambda match: f' {match[1].upper()}{match[2]}', version)
 

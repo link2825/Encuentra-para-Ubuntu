@@ -13,6 +13,10 @@ spec.loader.exec_module(client)
 
 
 class Notifications(unittest.TestCase):
+    def test_release_candidate_display(self):
+        self.assertEqual(client.display_version('0.8.14~test5+rc1'), '0.8.14 RC1')
+        self.assertEqual(client.display_version('0.8.14~test4-6'), '0.8.14 TEST4')
+
     def test_notifications_follow_user_preferences_and_persist_deduplication(self):
         with tempfile.TemporaryDirectory() as directory, \
                 patch.object(client, 'USER_STATE', Path(directory)), \
