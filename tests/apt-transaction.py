@@ -12,6 +12,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 
 if len(sys.argv) != 3:
     raise SystemExit('Uso: fakeroot /usr/bin/python3 tests/apt-transaction.py PAQUETE_ANTERIOR PAQUETE_CANDIDATO')
@@ -66,7 +67,7 @@ with tempfile.TemporaryDirectory() as temporary:
         web_root = temp / 'www'
         web_root.mkdir()
         repo = web_root / 'working'
-        subprocess.run([src / 'scripts/publish-apt', repo, fingerprint, artifact], check=True, env=env)
+        subprocess.run([src / 'scripts/publish-apt', repo, fingerprint, previous, artifact], check=True, env=env)
         repo.chmod(0o755)
         work = temp / 'work'
         work.mkdir()
@@ -79,6 +80,15 @@ with tempfile.TemporaryDirectory() as temporary:
         context.load_cert_chain(cert, key)
         class Handler(http.server.SimpleHTTPRequestHandler):
             protocol_version = 'HTTP/1.1'
+
+            def copyfile(self, source, target):
+                if self.path.endswith('.deb'):
+                    while data := source.read(32768):
+                        target.write(data)
+                        target.flush()
+                        time.sleep(.06)
+                else:
+                    super().copyfile(source, target)
         server = http.server.ThreadingHTTPServer(('127.0.0.1', 0),
                     partial(Handler, directory=str(web_root)))
         server.socket = context.wrap_socket(server.socket, server_side=True)
@@ -101,16 +111,16 @@ with tempfile.TemporaryDirectory() as temporary:
 
         config = options_for(work, repo)
 
-        def run(*command, apt_config=None):
+        def run(*command, apt_config=None, cwd=None):
             command = list(command)
             if command[0] == '/usr/bin/dpkg-query':
                 command.insert(1, f'--admindir={dpkg}')
             elif command[0] == '/usr/bin/dpkg':
                 command[1:1] = dpkg_opts
-            elif apt_config != config:
+            elif command[0] != '/usr/bin/dpkg-deb' and apt_config != config:
                 raise AssertionError(command)
             return subprocess.run(command, env=env | ({'APT_CONFIG': str(config)} if apt_config else {}),
-                                  text=True, capture_output=True)
+                                  text=True, capture_output=True, cwd=cwd)
 
         script.run = run
         candidate = script.available_version(config, script.installed_version(), 'testing')
@@ -126,7 +136,16 @@ with tempfile.TemporaryDirectory() as temporary:
             except script.UpdateError as error:
                 assert str(error) == 'apt_busy', error
             assert script.installed_version() == previous_version
-        script.upgrade(config, candidate, print)
+        records = []
+        def record(stage, **details):
+            records.append((stage, details))
+            print(stage, details)
+
+        old = next((entry for entry in metadata if entry['version'] == previous_version), None)
+        script.upgrade(config, candidate, record, selected=metadata[0], previous=old)
+        assert any(0 < step['downloaded'] < step['total']
+                   for stage, step in records if stage == 'downloading'), records
+        assert any(stage == 'verifying' and step['downloaded'] == metadata[0]['size'] for stage, step in records)
         assert script.installed_version() == target_version
         print(f'APT autentica, respeta el bloqueo real de dpkg y completa {previous_version} → {target_version}.')
 
@@ -139,23 +158,23 @@ with tempfile.TemporaryDirectory() as temporary:
         broken_deb = temp / 'broken.deb'
         subprocess.run(['dpkg-deb', '--root-owner-group', '--build', broken_source, broken_deb], check=True)
         broken_repo = web_root / 'broken'
-        subprocess.run([src / 'scripts/publish-apt', broken_repo, fingerprint, broken_deb], check=True, env=env)
+        subprocess.run([src / 'scripts/publish-apt', broken_repo, fingerprint, artifact, broken_deb], check=True, env=env)
         broken_repo.chmod(0o755)
         broken_work = temp / 'broken-work'
         broken_work.mkdir()
         config = options_for(broken_work, broken_repo)
         candidate = script.available_version(config, script.installed_version(), 'testing')
         assert candidate == broken_version, candidate
+        metadata = script.catalog(config, 'testing')
         try:
-            script.upgrade(config, candidate, print)
+            script.upgrade(config, candidate, record, selected=metadata[0], previous=metadata[1])
             raise AssertionError('La instalación con postinst defectuoso fue aceptada')
         except script.UpdateError as error:
-            assert str(error) == 'installation_error', error
+            assert str(error) == 'recovered', error
         audit = run('/usr/bin/dpkg', '--audit')
-        assert 'encuentra' in audit.stdout, audit.stdout + audit.stderr
-        subprocess.run(['dpkg', *dpkg_opts, '--install', artifact], check=True)
+        assert not audit.stdout.strip(), audit.stdout + audit.stderr
         assert script.installed_version() == target_version
-        print('APT informa el fallo de postinst y la reinstalación manual recupera TEST1.')
+        print(f'La recuperación automática autenticó y restauró {target_version} tras el fallo de postinst.')
     finally:
         if server is not None:
             server.shutdown()

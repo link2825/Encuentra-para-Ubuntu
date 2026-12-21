@@ -3,6 +3,7 @@
 
 import argparse
 from contextlib import contextmanager
+from email.utils import parsedate_to_datetime
 import fcntl
 import hashlib
 from functools import cmp_to_key
@@ -186,6 +187,15 @@ def catalog(options, channel):
     if records.returncode:
         raise UpdateError('repository')
     entries = {}
+    catalog_date = ''
+    signed_index = next((options.parent / 'lists').glob(f'*_dists_{channel}_InRelease'), None)
+    if signed_index:
+        match = re.search(r'^Date: (.+)$', signed_index.read_text(errors='replace'), re.M)
+        if match:
+            try:
+                catalog_date = parsedate_to_datetime(match[1]).isoformat()
+            except ValueError:
+                pass
     for paragraph in records.stdout.strip().split('\n\n'):
         record = apt_pkg.TagSection(paragraph + '\n')
         version = record.get('Version', '')
@@ -193,6 +203,8 @@ def catalog(options, channel):
             raise UpdateError('verification')
         if allowed_version(version, channel):
             data = release_data(record)
+            if catalog_date:
+                data['catalog_date'] = catalog_date
             if version in entries and entries[version] != data:
                 raise UpdateError('verification')
             entries[version] = data
@@ -246,7 +258,7 @@ def probe():
     try:
         uri, channel = repository()
         installed = installed_version()
-        state.update(installed=installed, channel=channel)
+        state.update(installed=installed, channel=channel, repository=uri)
         with tempfile.TemporaryDirectory(prefix='encuentra-probe-') as folder:
             options = apt_options(Path(folder), uri, channel, KEYRING)
             history, selected = inspect(options, installed, channel)
@@ -288,6 +300,18 @@ def cancel_requested():
         raise UpdateError('cancelled')
 
 
+def downloaded_bytes(archives, expected):
+    # APT can rename the download between the directory listing and stat.
+    sizes = [0]
+    for directory in (archives / 'partial', archives):
+        for archive in directory.glob('encuentra_*_all.deb'):
+            try:
+                sizes.append(archive.stat().st_size)
+            except FileNotFoundError:
+                continue
+    return min(max(sizes), expected)
+
+
 def download(install, options, selected, record, cancel):
     archives = options.parent / 'archives'
     environment = APT_ENV | {'APT_CONFIG': str(options)}
@@ -300,11 +324,7 @@ def download(install, options, selected, record, cancel):
                 cancel()
                 if time.monotonic() >= deadline:
                     raise UpdateError('timeout')
-                partial = next((archives / 'partial').glob('encuentra_*_all.deb'), None)
-                try:
-                    amount = min(partial.stat().st_size, selected['size']) if partial else 0
-                except FileNotFoundError:
-                    amount = 0
+                amount = downloaded_bytes(archives, selected['size'])
                 record('downloading', downloaded=amount, total=selected['size'])
                 time.sleep(0.25)
         finally:
@@ -316,7 +336,7 @@ def download(install, options, selected, record, cancel):
             result = subprocess.CompletedProcess(args, process.returncode, '',
                                                  output.read().decode(errors='replace'))
             raise UpdateError(apt_failure(result, 'download'))
-    record('verifying', downloaded=selected['size'], total=selected['size'])
+    record('verifying', downloaded=downloaded_bytes(archives, selected['size']), total=selected['size'])
     cancel()
     verify_archive(archives, selected)
 
@@ -466,7 +486,7 @@ def update(args, policy, state):
     try:
         uri, channel = repository()
         installed = installed_version()
-        state.update(installed=installed, channel=channel, configured=True, checked=now, available='',
+        state.update(installed=installed, channel=channel, repository=uri, configured=True, checked=now, available='',
                      manual=immediate, operation=getattr(args, 'operation', ''), previous=installed, verified=False, downloaded=0, total=0)
         record('checking')
         with tempfile.TemporaryDirectory(dir=STATE, prefix='apt-') as path:

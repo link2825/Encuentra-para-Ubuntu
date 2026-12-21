@@ -1,5 +1,71 @@
 # Historial de versiones
 
+## 0.8.14~test4-6
+
+### Correcciones de errores
+
+- «Indexar todas» elimina del índice las entradas de ubicaciones retiradas de Configuración, incluidos sus metadatos y su historial de indexación.
+
+## 0.8.14~test4-5
+
+### Correcciones de errores
+
+- Configuración distingue las ubicaciones configuradas de las entradas que el índice conserva para ubicaciones retiradas.
+
+## 0.8.14~test4-4
+
+### Mejoras
+
+- Agrupa las nuevas carpetas SMB. Al cerrar Configuración, permite indexarlas inmediatamente o esperar el repaso programado.
+
+## 0.8.14~test4-3
+
+### Mejoras
+
+- Actualiza el índice al detectar altas, renombres y borrados en carpetas locales.
+- Muestra una barra de progreso al iniciar un recorrido manual.
+- Admite avisos SMB con Kerberos o invitado y repaso programado por recurso con la conexión existente de GVfs.
+
+## 0.8.14~test4-2
+
+### Correcciones de errores
+
+- Recupera la paleta morada de Encuentra con texto de alto contraste y Configuración oscura.
+- Muestra la pestaña Actualizaciones completa y mantiene visible el número de versión.
+
+## 0.8.14~test4-1
+
+### Mejoras
+
+- La integración con GNOME Shell coloca la ventana principal a un cuarto de la altura del área de trabajo al abrirla. Se habilita por usuario en GNOME 50.
+
+### Correcciones de errores
+
+- Encuentra adapta el contraste al tema claro u oscuro.
+- Un recorrido parcial conserva las entradas del índice y la tienda Snap busca por separado.
+
+## 0.8.14~test4
+
+### Mejoras
+
+- Configuración muestra cobertura de metadatos, totales por tipo de ubicación y progreso del trabajo pendiente.
+- El motor admite filtros por nombre sin extensión y longitud de nombre o ruta con alias en español e inglés.
+
+### Correcciones de errores
+
+- Encuentra agrupa aperturas consecutivas y limita los reintentos si GTK falla de forma repetida.
+- Los montajes FUSE de un dispositivo NTFS identificado permiten completar metadatos locales.
+- El actualizador muestra notas desplazables, identifica el canal de laboratorio y presenta el avance de descarga en bytes.
+
+## 0.8.14~test3
+
+### Correcciones de errores
+
+- Completa en lotes reanudables los metadatos locales de índices anteriores. Conserva las búsquedas y los registros del índice, y distingue un tamaño desconocido de cero bytes.
+- Reutiliza los metadatos obtenidos al seleccionar un resultado sin iniciar un recorrido de SMB o del NAS. Las fichas pendientes de una lectura siguen como desconocidas.
+- Aplica una unidad compartida a ambos extremos de intervalos como «entre 5 y 100 MB». Las fechas desconocidas no pasan un filtro de fecha negado.
+- Conserva las optimizaciones de las primeras páginas de PDF y Word de TEST2.
+
 ## 0.8.14~test1
 
 ### Nuevas funcionalidades

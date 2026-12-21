@@ -34,5 +34,5 @@ bwrap --unshare-all --die-with-parent --new-session --clearenv \
         tail -25 /tmp/smoke.log
         exit 1
     }
-    grep "^GTK4:" /tmp/smoke.log
+    grep -E "^(Contraste|GTK4:)" /tmp/smoke.log
 '

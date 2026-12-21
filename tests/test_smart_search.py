@@ -140,7 +140,8 @@ class SmartSearchTests(unittest.TestCase):
             'no-diacritics:café': ['café.pdf', 'cafeína.pdf'],
             'file:': ['audio.mp3', 'café.pdf', 'cafeína.pdf', 'factura.pdf', 'foto.jpg',
                       'video.mp4', 'Word.docx', 'zip.zip'],
-            'folder:': ['Carpeta'],
+            'folder:': ['Carpeta', 'Informe'],
+            'stem:informe': ['Informe'],
             'path:/documentos': ['factura.pdf'],
             'wildcards:*.pdf': ['café.pdf', 'cafeína.pdf', 'factura.pdf'],
             'audio:': ['audio.mp3'],
@@ -158,6 +159,7 @@ class SmartSearchTests(unittest.TestCase):
         self.row('factura.pdf', root='/documentos')
         self.row('Word.docx', day='2026-01-31')
         self.row('Carpeta', folder=True, empty=True)
+        self.row('Informe', folder=True)
         with engine.database() as conn:
             for entry in entries:
                 if entry['status'] != 'compatible':

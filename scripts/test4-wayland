@@ -1,0 +1,37 @@
+#!/bin/bash
+# Arguments: Ubuntu package staging prefix, delivery directory.
+set -euo pipefail
+printf '%s\n' '========== INICIO DEL RESULTADO =========='
+trap 'printf "%s\n" "========== FIN DEL RESULTADO =========="' EXIT
+[[ $# == 2 ]]
+prefix=$(realpath "$1")/usr
+output=$(realpath "$2")
+cd "$(dirname "$0")/.."
+runtime=$(mktemp -d)
+trap 'kill "${compositor:-}" 2>/dev/null || true
+      if [[ -n ${compositor:-} ]]; then wait "$compositor" || true; fi
+      rm -r "$runtime"
+      printf "%s\n" "========== FIN DEL RESULTADO =========="' EXIT
+mkdir -m 700 "$runtime"/{home,config,state,data,cache,run}
+lib="$prefix/lib/$(dpkg-architecture -qDEB_HOST_MULTIARCH)"
+env -i PATH=/usr/bin:/bin HOME="$runtime/home" XDG_RUNTIME_DIR="$runtime/run" \
+  LD_LIBRARY_PATH="$lib:$lib/weston" \
+  WESTON_MODULE_MAP="headless-backend.so=$lib/libweston-14/headless-backend.so;kiosk-shell.so=$lib/weston/kiosk-shell.so" \
+  "$prefix/bin/weston" --backend=headless --shell=kiosk --renderer=pixman --no-config \
+  --socket=encuentra-test4 --width=1280 --height=800 --log="$output/weston.log" &
+compositor=$!
+for ((attempt=0; attempt<30; attempt++)); do
+    if [[ -S $runtime/run/encuentra-test4 ]]; then break; fi
+    sleep .1
+done
+[[ -S $runtime/run/encuentra-test4 ]]
+env -i PATH=/usr/bin:/bin HOME="$runtime/home" XDG_RUNTIME_DIR="$runtime/run" \
+  XDG_CONFIG_HOME="$runtime/config" XDG_DATA_HOME="$runtime/data" XDG_STATE_HOME="$runtime/state" XDG_CACHE_HOME="$runtime/cache" \
+  WAYLAND_DISPLAY=encuentra-test4 GDK_BACKEND=wayland GSETTINGS_BACKEND=memory GSK_RENDERER=cairo \
+  GIO_USE_VFS=local GTK_A11Y=none GTK_USE_PORTAL=0 LC_ALL=C.UTF-8 \
+  dbus-run-session -- /usr/bin/timeout 100 /bin/bash -ec '
+      gdbus call --session --timeout 4 --dest org.freedesktop.portal.Desktop \
+          --object-path /org/freedesktop/portal/desktop --method org.freedesktop.DBus.Peer.Ping >/dev/null || true
+      exec ./scripts/medir-test4 --salida "$1" "$1/recuperacion/encuentra_0.8.13-1_all.deb" \
+          "$1/recuperacion/encuentra_0.8.14-test3_all.deb" "$1/encuentra_0.8.14-test4_all.deb"
+  ' test4 "$output"

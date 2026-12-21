@@ -10,6 +10,9 @@ import sys
 BASE = Path(__file__).resolve().parents[1]
 CATALOG = BASE / 'packaging/usr/lib/encuentra/everything_catalog.json'
 LIMITS = {
+    'full-path-length': 'Compara la longitud de la ruta guardada en SQLite en puntos de código Unicode. Everything mide UTF-16.',
+    'name-length': 'Compara la longitud del nombre en puntos de código Unicode. Everything mide UTF-16.',
+    'len': 'Admite len: para el nombre y path:len: para la ruta completa. La composición con propiedades arbitrarias queda pendiente.',
     'album': 'Etiqueta opcional de ffprobe en medios locales compatibles.',
     'artist': 'Etiqueta opcional de ffprobe en medios locales compatibles.',
     'composer': 'Etiqueta opcional de ffprobe en medios locales compatibles.',
@@ -43,6 +46,7 @@ ALTERNATIVES = {
     'start-with': 'start-with:', 'end-with': 'end-with:', 'video-format': 'codec:',
 }
 BOUNDED_COMPATIBILITY = {
+    'stem': 'Nombre sin la última extensión para archivos. Las carpetas conservan su nombre completo.',
     'file': 'Se comprobó file: como filtro. La composición file:término de Everything queda por cubrir.',
     'folder': 'Se comprobó folder: como filtro. La composición folder:término queda por cubrir.',
     'parent': 'Se comprobó la ruta superior. La coincidencia de TEST1 es por subcadena.',
@@ -106,7 +110,7 @@ def review(entry):
 def main():
     entries = json.loads(CATALOG.read_text(encoding='utf-8'))['entries']
     writer = csv.writer(sys.stdout, delimiter='\t', lineterminator='\n')
-    writer.writerow(('tipo', 'identificador', 'estado TEST1', 'viabilidad revisada', 'coste',
+    writer.writerow(('tipo', 'identificador', 'estado actual', 'viabilidad revisada', 'coste',
                      'dependencia', 'alcance o siguiente verificación', 'fuente'))
     for entry in entries:
         writer.writerow((entry['kind'], entry['id'], entry['status'], *review(entry), entry['source']))

@@ -10,12 +10,13 @@ import subprocess
 import time
 
 import search_metadata as metadata
-from smart_search import Atom, DEFERRED, QueryError, VOCAB, fold, matches
+from smart_search import Atom, DEFERRED, QueryError, VOCAB, fold, matches, walk
 
 
 FOLDER = '/folder'
 INDEX_FIELDS = {
     'name': 'f.name', 'path': 'f.path', 'parent': 'encuentra_parent(f.path)',
+    'stem': 'encuentra_stem(f.name,f.ext)', 'path_length': 'length(f.path)',
     'name_length': 'length(f.name)', 'modified': 'NULLIF(f.modified,0)', 'size': 'm.size',
     'allocated': 'm.allocated', 'created': 'm.created', 'accessed': 'm.accessed',
     'owner': 'm.owner', 'mode': 'm.mode', 'symlink': 'm.symlink',
@@ -105,6 +106,9 @@ class Compiler:
         self.regex_exhausted = False
         self.regex_deadline = time.monotonic() + 0.5
         conn.create_function('encuentra_match', 4, self.text_match)
+        conn.create_function('encuentra_stem', 2,
+                             lambda name, ext: name if ext == FOLDER else Path(name).stem,
+                             deterministic=True)
         conn.create_function('encuentra_parent', 1, lambda value: value.rpartition('/')[0] or '/')
         conn.create_function('encuentra_technical', 2, technical_file)
 
@@ -133,12 +137,12 @@ class Compiler:
             clauses.append(f'NOT encuentra_technical({alias}.path,{alias}.ext)')
         return clauses, args
 
-    def compile(self, node):
+    def compile(self, node, preserve_unknown_dates=False):
         if isinstance(node, Atom):
-            return self.atom(node)
+            return self.atom(node, preserve_unknown_dates)
         parts, args = [], []
         for item in node.items:
-            part, parameters = self.compile(item)
+            part, parameters = self.compile(item, preserve_unknown_dates or node.operator == 'not')
             parts.append(part)
             args.extend(parameters)
         if node.operator == 'not':
@@ -146,7 +150,7 @@ class Compiler:
         operator = ' AND ' if node.operator == 'and' else ' OR '
         return '(' + operator.join(parts) + ')' if parts else '1', args
 
-    def atom(self, atom):
+    def atom(self, atom, preserve_unknown_dates=False):
         field, op, value = atom.field, atom.operation, atom.value
         if field in DEFERRED:
             return '1', []
@@ -176,7 +180,7 @@ class Compiler:
             self.metadata = True
         if op == 'range' or op == 'not_range':
             # Keep the ordinary date comparisons usable by the SQLite indexes.
-            if field == 'modified':
+            if field == 'modified' and not preserve_unknown_dates:
                 column = 'f.modified'
             parts, args = [], []
             if value[0] is not None:
@@ -189,7 +193,7 @@ class Compiler:
             if op == 'not_range':
                 clause = 'NOT ' + clause
             return (f'(CASE WHEN f.modified=0 THEN NULL ELSE {clause} END)' if field == 'modified' and op == 'not_range'
-                    else f'({clause} AND f.modified<>0)' if field == 'modified' else clause), args
+                    else f'({clause} AND f.modified<>0)' if field == 'modified' and not preserve_unknown_dates else clause), args
         if op == 'unknown':
             return f'{column} IS NULL', []
         if op == 'quality' and field == 'size':
@@ -228,6 +232,12 @@ class Compiler:
             except regex.error as exc:
                 raise QueryError(f'Expresión regular inválida: {exc}') from None
         return f'encuentra_match({column},?,?,?)', [op, value, json.dumps(atom.flags)]
+
+
+def requires_index_metadata(query):
+    return query.order.startswith('size') or any(
+        'm.' in INDEX_FIELDS.get(atom.field, '') for atom in walk(query.tree)
+    )
 
 
 def search(conn, config, query, limit, offset, technical_file, notices=None, cancelled=None):
@@ -306,7 +316,7 @@ def search(conn, config, query, limit, offset, technical_file, notices=None, can
         flags.append('La expresión regular superó el límite de tiempo; resultados incompletos')
     if filters:
         rows = read_candidates(rows, filters, flags, cancelled)[offset:offset + limit]
-    elif compiler.metadata and not rows:
+    elif compiler.metadata:
         flags.append('Las propiedades no indexadas quedan fuera de los resultados')
     return [(path, name, modified, True, ext == FOLDER) for path, name, modified, ext, _ in rows]
 

@@ -10,6 +10,7 @@ import sqlite3
 import threading
 import subprocess
 import sys
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
@@ -20,8 +21,11 @@ gi.require_version('Gtk', '4.0')
 gi.require_version('Adw', '1')
 from gi.repository import Gtk, Adw, Gio, GLib, Gdk, Pango
 import engine
+from local_monitor import LocalMonitor
+from smb_index import SMBIndex, repass_minutes
 from smart_search import QueryError, VOCAB
-from update_client import APP_LOCK, UpdatesGroup, display_version, get_status, ready, transaction_running
+from update_client import (APP_LOCK, USER_STATE, UpdatesGroup, display_version, get_status,
+                           read, ready, transaction_running, write)
 
 def package_version():
     module = Path(__file__).resolve()
@@ -38,7 +42,17 @@ def package_version():
 VERSION = package_version()
 DISPLAY_VERSION = display_version(VERSION)
 CSS = '''
-window.encuentra {background:#211d29;}
+window.encuentra {background:#211d29;color:#f6f2fa;}
+window.encuentra label,
+window.encuentra button,
+window.encuentra image,
+window.encuentra .search text {color:#f6f2fa;}
+window.encuentra button {background-color:#35303f;}
+window.encuentra .search {
+    background-color:#241f2c;
+    color:#f6f2fa;
+}
+window.encuentra .search placeholder {color:#c5bbd0;}
 .search {
     border:2px solid #3584E4;
     border-radius:22px;
@@ -53,9 +67,10 @@ window.encuentra {background:#211d29;}
 }
 .section {background:#35303f;border:1px solid #655a73;border-radius:15px;padding:12px;}
 .section-title {font-weight:bold;font-size:15px;}
-.result {background:transparent;border:0;box-shadow:none;}
-.result:hover {background:#554364;}
-.muted {opacity:0.75;font-size:12px;}
+window.encuentra .result {background:transparent;border:0;box-shadow:none;}
+window.encuentra .result:hover {background:#554364;}
+.muted {font-size:12px;}
+window.encuentra label.muted {color:#c5bbd0;}
 .file-row {border:1px solid transparent;border-radius:11px;padding:8px;min-height:54px;}
 .file-row:hover {background:#50435f;}
 .file-row.selected {background:#315b9a;border-color:#5b92e6;}
@@ -68,7 +83,7 @@ window.encuentra {background:#211d29;}
 .file-menu button:hover {background:#315b9a;}
 .file-row button {min-width:32px; min-height:32px; padding:4px;}
 .file-row.selected {background:#2357a9; border-color:#5288e7;}
-.file-path {color:#8cbcff;}
+window.encuentra label.file-path {color:#8cbcff;}
 
 '''
 
@@ -77,7 +92,12 @@ class Encuentra(Adw.Application):
         super().__init__(application_id='local.encuentra.Gtk4', flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
         self.window = None
         self.search_cancel = threading.Event()
+        self.metadata_migration = None
+        self.metadata_migration_complete = False
         self.pool = ThreadPoolExecutor(max_workers=3)
+        self.store_pool = ThreadPoolExecutor(max_workers=1)
+        self.store_future = None
+        self.store_pending = None
         # Avoid concurrent GDaemonFile creation and finalization in GVfs metadata.
         self.remote_metadata_pool = ThreadPoolExecutor(max_workers=1)
         self.generation = 0
@@ -91,23 +111,46 @@ class Encuentra(Adw.Application):
         self.serial = 0
         self.file_dialog = None
         self.scan_process = None
+        self.scan_smb_roots = ()
         self.scan_progress_path = engine.DATA / 'gtk4-scan-progress.json'
-        self.scan_last = None
+        self.scan_ticket = None
+        self.scan_feedback = None
+        self.scan_fraction = None
         self.preferences_dialog = None
         self.focus_check_id = 0
         self.selected_file = None
         self.metadata_serial = 0
         self.background = False
+        self.local_monitor = LocalMonitor()
+        self.smb_index = SMBIndex()
         self.resume_after_update = False
         self.background_jobs = set()
         self.index_job = None
+        self.index_overview = None
+        self.index_coverage = engine.IndexOverview()
+        self.last_index_overview = float("-inf")
+        self.index_rows = {}
         self.resume_updates = False
         self.retiring = False
+        self.last_activation = float('-inf')
+        self.activation_in_progress = False
+        self.activation_record = USER_STATE / 'activation.json'
+        self.recorded_ready = False
+        self.last_settings_request = (None, float('-inf'))
 
     def do_startup(self):
         Adw.Application.do_startup(self)
+        self.get_style_manager().set_color_scheme(Adw.ColorScheme.FORCE_DARK)
         self.migrate_legacy_shortcut()
+        self.schedule_new_smb_roots()
+        self.local_monitor.start()
+        self.smb_index.start()
         GLib.timeout_add_seconds(1, self.check_background_update)
+
+    def do_shutdown(self):
+        self.local_monitor.close()
+        self.smb_index.close()
+        Adw.Application.do_shutdown(self)
 
     def do_command_line(self, command_line):
         args = command_line.get_arguments()
@@ -117,14 +160,24 @@ class Encuentra(Adw.Application):
         show_updates = '--updates' in args or '--news' in args
         if '--background' not in args or '--settings' in args or show_updates:
             self.activate()
+            if self.window is None or self.retiring:
+                return 1
             if '--settings' in args or show_updates:
+                request = ('--news' in args, show_updates)
+                kind, when = self.last_settings_request
+                now = time.monotonic()
+                if request == kind and now - when < .25 and self.preferences_dialog is not None:
+                    return 0
+                self.last_settings_request = (request, now)
                 self.preferences(show_updates=show_updates)
                 if '--news' in args:
                     if self.updates_group.state().get('available'):
                         self.updates_group.show_available()
                     else:
                         self.updates_group.show_history()
-        ready(VERSION)
+        if not self.recorded_ready:
+            ready(VERSION)
+            self.recorded_ready = True
         return 0
 
     def submit_background_job(self, function, *args, pool=None):
@@ -157,11 +210,59 @@ class Encuentra(Adw.Application):
         self.entry.grab_focus()
         return GLib.SOURCE_REMOVE
 
+    def activation_succeeded(self):
+        if not self.activation_in_progress:
+            return GLib.SOURCE_REMOVE
+        self.activation_in_progress = False
+        try:
+            self.activation_record.unlink(missing_ok=True)
+        except OSError:
+            pass
+        if self.window is not None and self.window.get_visible():
+            self.focus_search()
+        return GLib.SOURCE_REMOVE
+
     def do_activate(self):
-        if self.window is None:
+        if self.retiring or self.activation_in_progress:
+            return
+        now = time.monotonic()
+        if self.window is not None:
+            if not self.window.get_visible() or now - self.last_activation >= .25:
+                self.last_activation = now
+                self.window.present()
+                GLib.idle_add(self.focus_search)
+            return
+
+        previous = read(self.activation_record)
+        if not isinstance(previous, dict):
+            previous = {}
+        stamp = time.time()
+        attempts = (previous.get('attempts', 0)
+                    if previous.get('version') == VERSION and 0 <= stamp - previous.get('at', 0) < 30
+                    else 0)
+        if attempts >= 3:
+            print('Encuentra: tres aperturas fallaron. Reintenta al cabo de 30 segundos.', file=sys.stderr)
+            return
+        self.activation_in_progress = True
+        # Leave the attempt on disk if GTK aborts before a frame is rendered.
+        try:
+            write(self.activation_record, {'version': VERSION, 'at': stamp, 'attempts': attempts + 1})
+        except OSError:
+            pass
+        try:
+            if Gdk.Display.get_default() is None:
+                raise RuntimeError('No hay una pantalla GTK disponible')
             self.build()
-        self.window.present()
-        GLib.idle_add(self.focus_search)
+            self.last_activation = now
+            self.window.add_tick_callback(lambda *_: self.activation_succeeded())
+            self.window.present()
+            GLib.timeout_add_seconds(1, self.activation_succeeded)
+        except (GLib.Error, OSError, RuntimeError) as error:
+            if self.window is not None:
+                self.window.destroy()
+                self.window = None
+            self.activation_in_progress = False
+            print(f'Encuentra: no se pudo abrir la ventana: {error}', file=sys.stderr)
 
     def build(self):
         self.window = Adw.ApplicationWindow(application=self, title='Encuentra')
@@ -297,6 +398,7 @@ class Encuentra(Adw.Application):
         self.search_cancel.set()
         self.search_cancel = threading.Event()
         self.generation += 1; self.serial += 1
+        self.store_pending = None
         if self.pending:
             GLib.source_remove(self.pending); self.pending = 0
         q = self.entry.get_text().strip()
@@ -316,13 +418,20 @@ class Encuentra(Adw.Application):
             self.apps = self.apps[:12]
             self.pending = GLib.timeout_add(180, self.dispatch, q, False)
             if len(q) >= 3 and shutil.which('snap'):
-                serial = self.serial
-                f = self.submit_background_job(self.find_store, q)
-                f.add_done_callback(lambda fut: GLib.idle_add(self.store_ready, serial, fut))
+                self.store_pending = (self.serial, q)
+                self.start_store_search()
             self.status.set_text('Buscando…')
         else:
             self.status.set_text('')
         self.render(); self.update_panel()
+
+    def start_store_search(self):
+        if self.retiring or self.store_future is not None or self.store_pending is None:
+            return
+        serial, query = self.store_pending
+        self.store_pending = None
+        self.store_future = self.submit_background_job(self.find_store, query, pool=self.store_pool)
+        self.store_future.add_done_callback(lambda future: GLib.idle_add(self.store_ready, serial, future))
 
     @staticmethod
     def find_store(q):
@@ -340,11 +449,15 @@ class Encuentra(Adw.Application):
             return []
 
     def store_ready(self, serial, future):
-        if serial == self.serial:
-            try: self.shop = future.result()
-            except Exception: self.shop = []
+        self.store_future = None
+        if not self.retiring and serial == self.serial:
+            try:
+                self.shop = future.result()
+            except Exception:
+                self.shop = []
             self.render()
-        return False
+        self.start_store_search()
+        return GLib.SOURCE_REMOVE
 
     @staticmethod
     def lookup(query, natural, offset=0, cancellation=None):
@@ -357,7 +470,7 @@ class Encuentra(Adw.Application):
             filters, mode = ([engine.normalize(query)], [], None, None), 'Por nombre'
         notices = []
         try:
-            with engine.database() as conn:
+            with engine.search_database() as conn:
                 rows = engine.search(conn, engine.settings(), filters, limit=101, offset=offset,
                                      notices=notices, cancelled=cancellation.is_set if cancellation else None)
         except QueryError as exc:
@@ -370,13 +483,54 @@ class Encuentra(Adw.Application):
         self.last_query = (q, natural)
         future = self.submit_background_job(self.lookup, q, natural, 0, self.search_cancel)
         future.add_done_callback(lambda f: GLib.idle_add(self.show_results, gen, f))
+        self.migrate_for_search(gen)
         return False
+
+    def migrate_for_search(self, generation):
+        if (generation != self.generation or not self.last_query or self.retiring
+                or self.metadata_migration is not None or self.metadata_migration_complete):
+            return GLib.SOURCE_REMOVE
+        query, natural = self.last_query
+        if not natural:
+            return GLib.SOURCE_REMOVE
+        try:
+            filters, _ = engine.interpret(query)
+        except QueryError:
+            return GLib.SOURCE_REMOVE
+        if engine.search_index.requires_index_metadata(filters):
+            future = self.submit_background_job(engine.backfill_local_metadata, self.search_cancel.is_set)
+            self.metadata_migration = future
+            future.add_done_callback(lambda result: GLib.idle_add(self.migration_ready, generation, result))
+        return GLib.SOURCE_REMOVE
+
+    def migration_ready(self, generation, future):
+        self.metadata_migration = None
+        try:
+            written, complete = future.result()
+        except (OSError, sqlite3.Error):
+            return GLib.SOURCE_REMOVE
+        self.metadata_migration_complete = complete
+        if generation == self.generation and self.last_query and not self.retiring:
+            if complete or (written and not self.files):
+                query, natural = self.last_query
+                refreshed = self.submit_background_job(self.lookup, query, natural, 0, self.search_cancel)
+                refreshed.add_done_callback(lambda result: GLib.idle_add(self.show_migrated_results, generation, result))
+        if not complete:
+            GLib.timeout_add(400, self.migrate_for_search, self.generation)
+        return GLib.SOURCE_REMOVE
+
+    def show_migrated_results(self, generation, future):
+        if self.loading_more or len(self.files) > 100:
+            return GLib.SOURCE_REMOVE
+        return self.show_results(generation, future)
 
     def show_results(self, gen, future):
         if gen != self.generation:
             return False
         try:
             self.files, mode, self.has_more = future.result()
+            if self.metadata_migration is not None:
+                mode += ' · Completando metadatos locales'
             self.status.set_text(f'{len(self.apps)} aplicaciones · {len(self.files)} archivos mostrados' + (' · Hay más' if self.has_more else '') + ' · ' + mode)
         except Exception as exc:
             self.status.set_text(f'Error de búsqueda: {exc}')
@@ -649,7 +803,8 @@ class Encuentra(Adw.Application):
         timeout.start()
         try:
             file = Encuentra.file_ref(path)
-            info = file.query_info('standard::size,time::created,time::modified', Gio.FileQueryInfoFlags.NONE, cancellable)
+            info = file.query_info(engine.search_metadata.GIO_ATTRIBUTES, Gio.FileQueryInfoFlags.NONE, cancellable)
+            engine.remember_metadata(path, directory, info)
             size = 'Carpeta' if directory else (GLib.format_size(info.get_size()) if info.has_attribute('standard::size') else 'No disponible')
             def date(key):
                 if not info.has_attribute(key):
@@ -716,6 +871,7 @@ class Encuentra(Adw.Application):
         dialog.set_default_size(720, 640)
         # PreferencesWindow supplies a shared header for both pages and its search.
         header = next(widget for widget in self._walk(dialog) if isinstance(widget, Adw.HeaderBar))
+        header.set_centering_policy(Adw.CenteringPolicy.LOOSE)
         version = Gtk.Label(label=f'Versión {DISPLAY_VERSION}')
         version.add_css_class('dim-label')
         header.pack_end(version)
@@ -749,13 +905,39 @@ class Encuentra(Adw.Application):
         prefix.set_text(config.get('search_prefix', 'ia'))
         prefix.connect('apply', lambda row: self.set_option('search_prefix', row.get_text().strip() or 'ia'))
         options.add(prefix)
-        reindex = Adw.ActionRow(title='Actualizar índice')
-        run = Gtk.Button(label='Indexar', valign=Gtk.Align.CENTER)
-        run.connect('clicked', lambda *_: self.refresh())
-        reindex.add_suffix(run)
-        options.add(reindex)
-        index_info = Adw.ActionRow(title='Estado de indexación', subtitle=self.index_status.get_text())
-        options.add(index_info)
+        index_group = Adw.PreferencesGroup(title='Indexación')
+        page.add(index_group)
+        self.index_rows = {}
+        for key, title in (('status', 'Estado'), ('updated', 'Última actualización'),
+                           ('total', 'Total del índice'), ('local', 'Ubicaciones locales configuradas'),
+                           ('remote', 'Ubicaciones remotas configuradas'), ('unknown', 'Ubicaciones sin identificar'),
+                           ('removed', 'Entradas conservadas de ubicaciones retiradas'), ('pending', 'Tareas pendientes')):
+            row = Adw.ActionRow(title=title, use_markup=False)
+            row.set_subtitle('—')
+            row.set_visible(key != 'removed')
+            index_group.add(row)
+            self.index_rows[key] = row
+        reindex = Adw.ActionRow(title='Actualizar índice',
+                                subtitle='Indexa primero las nuevas carpetas SMB pendientes, o actualiza el índice local')
+        self.index_run = Gtk.Button(label='Indexar', valign=Gtk.Align.CENTER)
+        self.index_run.connect('clicked', lambda *_: self.index_now())
+        self.index_resume = Gtk.Button(label='Reanudar', valign=Gtk.Align.CENTER, visible=False)
+        self.index_resume.connect('clicked', lambda *_: self.refresh(resume=True))
+        reindex.add_suffix(self.index_run)
+        reindex.add_suffix(self.index_resume)
+        index_group.add(reindex)
+        self.index_progress = Gtk.ProgressBar(show_text=True, visible=False)
+        self.index_progress.set_ellipsize(Pango.EllipsizeMode.END)
+        index_group.add(self.index_progress)
+        self.show_scan_progress()
+        all_roots = Adw.ActionRow(title='Actualizar todas las ubicaciones',
+                                  subtitle='Incluye las carpetas remotas y retira del índice las ubicaciones eliminadas')
+        self.index_all = Gtk.Button(label='Indexar todas', valign=Gtk.Align.CENTER)
+        self.index_all.connect('clicked', lambda *_: self.refresh(all_roots=True))
+        all_roots.add_suffix(self.index_all)
+        index_group.add(all_roots)
+        self.last_index_overview = float('-inf')
+        self.poll_index()
         shortcuts = Adw.PreferencesGroup(title='Atajos de teclado')
         page.add(shortcuts)
         shortcut_row = Adw.ActionRow(title='Abrir Encuentra', subtitle='Haz clic en el campo y pulsa tu combinación')
@@ -813,7 +995,7 @@ class Encuentra(Adw.Application):
         updates = Adw.PreferencesPage(name='updates', title='Actualizaciones',
                                       icon_name='system-software-update-symbolic')
         # Show the selected build's purpose in testing packages.
-        if re.search(r'~test[0-9]+$', VERSION):
+        if re.search(r'~test[0-9]+(?:-[0-9]+)?$', VERSION):
             notices = Adw.PreferencesGroup()
             banner = Adw.Banner(title=f'{DISPLAY_VERSION} · Canal de pruebas', revealed=True)
             notices.add(banner)
@@ -827,11 +1009,63 @@ class Encuentra(Adw.Application):
 
     def on_preferences_closed(self, dialog):
         self.preferences_dialog = None
+        count, minutes = self.schedule_new_smb_roots()
         # Return keyboard focus to the search field after closing settings.
         if self.window.get_visible():
             self.window.present()
             GLib.idle_add(self.focus_search)
+            if count:
+                GLib.idle_add(self.show_smb_schedule, count, minutes)
         return False
+
+    def schedule_new_smb_roots(self):
+        config = engine.settings()
+        pending = [item for item in config['roots']
+                   if item.get('smb_index_pending') and item.get('smb_index_after') is None]
+        minutes = repass_minutes(config.get('smb_index', {}))
+        if pending:
+            deadline = time.time() + minutes * 60
+            for item in pending:
+                item['smb_index_after'] = deadline
+            self.save_config(config)
+        return len(pending), minutes
+
+    def show_smb_schedule(self, count, minutes):
+        message = Adw.AlertDialog(
+            heading='Carpetas pendientes de indexar',
+            body=f'El repaso de las carpetas nuevas ({count}) comenzará en {minutes} min '
+                 'si Encuentra sigue abierto. Pulsa «Indexar ahora» para empezar de inmediato.')
+        message.add_response('wait', 'Esperar')
+        message.add_response('index', 'Indexar ahora')
+        message.set_default_response('wait')
+        message.set_close_response('wait')
+        message.set_response_appearance('index', Adw.ResponseAppearance.SUGGESTED)
+
+        def respond(_message, response):
+            if response == 'index':
+                self.preferences()
+                self.index_now()
+
+        message.connect('response', respond)
+        message.present(self.window)
+        return GLib.SOURCE_REMOVE
+
+    def index_now(self):
+        config = engine.settings()
+        now = time.time()
+        pending = [item for item in config['roots'] if item.get('smb_index_pending')
+                   and (item.get('smb_index_after') is None or item['smb_index_after'] > now)]
+        if not pending:
+            self.refresh(force=True)
+            return
+        if self.scan_process is not None:
+            self.index_status.set_text('Hay otro recorrido activo. Las carpetas siguen pendientes.')
+            return
+        deadline = now + repass_minutes(config.get('smb_index', {})) * 60
+        for item in pending:
+            item['smb_index_after'] = deadline
+        self.save_config(config)
+        self.refresh(force=True, smb_roots=[item['path'] for item in pending])
 
     def select_folder(self, dialog, group):
         chooser = Gtk.FileDialog(title='Selecciona una carpeta')
@@ -846,17 +1080,22 @@ class Encuentra(Adw.Application):
             path = folder.get_path() if uri.startswith('file://') else uri
             config = engine.settings()
             if not any(r['path'] == path for r in config['roots']):
-                config['roots'].append({'path': path, 'mount': engine.mount_for(path) if not engine.is_remote(path) else ''})
+                item = {'path': path, 'mount': engine.mount_for(path) if not engine.is_remote(path) else ''}
+                is_smb = path.startswith('smb://')
+                if is_smb:
+                    item.update(smb_index_pending=True, smb_index_after=None)
+                    config.setdefault('smb_index', {}).setdefault('roots', {}).setdefault(path, 'repass')
+                config['roots'].append(item)
                 self.save_config(config)
                 group.add(Adw.ActionRow(title=unquote(path)))
-                self.refresh()
+                if not is_smb:
+                    self.refresh()
         except GLib.Error as exc:
             if not exc.matches(Gio.io_error_quark(), Gio.IOErrorEnum.CANCELLED):
                 self.status.set_text(str(exc))
 
     def save_config(self, config):
-        engine.DATA.mkdir(parents=True, exist_ok=True)
-        (engine.DATA / 'config.json').write_text(json.dumps(config, ensure_ascii=False, indent=2), encoding='utf-8')
+        engine.save(config)
 
     def set_option(self, key, value):
         config = engine.settings()
@@ -1022,55 +1261,164 @@ class Encuentra(Adw.Application):
 
     def poll_index(self):
         if not self.retiring and self.window is not None and self.window.get_visible() and self.index_job is None:
-            self.index_job = self.pool.submit(self.index_summary)
+            detailed = self.preferences_dialog is not None and time.monotonic() - self.last_index_overview >= 15
+            if detailed:
+                self.last_index_overview = time.monotonic()
+            self.index_job = self.pool.submit(self.index_summary, detailed)
             self.index_job.add_done_callback(lambda future: GLib.idle_add(self.show_index_summary, future))
         return GLib.SOURCE_CONTINUE
 
     def show_index_summary(self, future):
         self.index_job = None
         try:
-            self.index_status.set_text(future.result())
+            status, running, overview, pending = future.result()
+            self.index_status.set_text(status)
+            if overview is not None:
+                self.index_overview = overview
+            if self.preferences_dialog is not None and self.index_rows:
+                self.index_rows['status'].set_subtitle(status)
+                self.index_rows['pending'].set_subtitle(f'{pending} raíces locales pendientes' if pending else 'Sin recorridos locales pendientes')
+                running = running or self.scan_process is not None
+                self.index_run.set_sensitive(not running and not pending)
+                self.index_all.set_sensitive(not running and not pending)
+                self.index_resume.set_visible(bool(pending))
+                self.index_resume.set_sensitive(not running)
+                if self.index_overview is not None:
+                    self.show_index_coverage(self.index_overview, pending)
         except (OSError, ValueError, sqlite3.Error) as error:
             self.index_status.set_text(f'Índice: no se pudo consultar el estado ({error})')
         return GLib.SOURCE_REMOVE
 
-    def index_summary(self):
+    def show_index_coverage(self, overview, pending):
+        groups = overview['groups']
+        total = tuple(sum(values[index] for values in groups.values()) for index in range(3))
+        self.index_rows['removed'].set_visible('removed' in groups)
+        for key, (files, folders, covered) in ({'total': total} | {
+                name: groups.get(name, (0, 0, 0)) for name in ('local', 'remote', 'unknown', 'removed')}).items():
+            coverage = f'{covered / files:.1%}' if files else '—'
+            self.index_rows[key].set_subtitle(
+                f'{files:,} archivos · {folders:,} carpetas · {covered:,} con metadatos ({coverage})')
+        updated = overview['updated']
+        when = dt.datetime.fromtimestamp(updated).strftime('%d/%m/%Y %H:%M') if updated else 'Sin actualización completa'
+        self.index_rows['updated'].set_subtitle(when)
+        notes = [f'{pending} raíces locales por recorrer'] if pending else []
+        if overview['incomplete']:
+            notes.append(f"{overview['incomplete']} raíces con recorrido parcial")
+        migration = overview['migration']
+        if migration:
+            row, complete = migration
+            notes.append('Metadatos heredados: recorrido completado' if complete else
+                         f'Metadatos heredados: punto de reanudación {row:,}. Continúa al buscar por atributos.')
+        self.index_rows['pending'].set_subtitle(' · '.join(notes) if notes else 'Sin tareas registradas')
+
+    def index_summary(self, detailed=False):
+        running = False
         lock_path = engine.DATA / 'scan.lock'
         if lock_path.exists():
             with lock_path.open() as lock:
                 try:
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
-                    if self.scan_progress_path.exists():
-                        data = json.loads(self.scan_progress_path.read_text())
-                        folder = unquote(data.get('folder') or data.get('path') or '')
-                        return (f'Indexando: {data.get("done", 0)}/{data.get("total", 0)} carpetas raíz · '
-                                f'{folder[-75:]} · {data.get("files", 0)} archivos')
-                    return 'Indexando… preparando análisis'
-        database = engine.DATA / 'files.db'
-        if not database.is_file():
-            return 'Sin indexación registrada'
-        with closing(sqlite3.connect(database.as_uri() + '?mode=ro', uri=True, timeout=0.5)) as conn:
-            count = conn.execute('SELECT COUNT(*) FROM files').fetchone()[0]
-            newest = conn.execute('SELECT MAX(updated) FROM scans').fetchone()[0]
-        when = dt.datetime.fromtimestamp(newest).strftime('%d/%m/%Y %H:%M') if newest else 'sin indexación registrada'
-        return f'Índice disponible · {count:,} elementos · Última actualización: {when}'
+                    running = True
+        if running:
+            data = read(self.scan_progress_path)
+            folder = unquote(data.get('folder') or data.get('path') or '')
+            status = (f'Indexando: {data.get("done", 0)}/{data.get("total", 0)} raíces · '
+                      f'{folder[-55:]} · {data.get("files", 0)} elementos') if data else 'Indexando…'
+        else:
+            status = 'Índice disponible' if (engine.DATA / 'files.db').is_file() else 'Sin indexación registrada'
+        pending = len((engine.pending_local_roots() or {}).get('roots', ()))
+        return status, running, self.index_coverage.read() if detailed else None, pending
 
-    def refresh(self):
+    def show_scan_progress(self):
+        if self.preferences_dialog is None or not hasattr(self, 'index_progress'):
+            return
+        bar = self.index_progress
+        bar.set_visible(self.scan_feedback is not None)
+        bar.set_text(self.scan_feedback)
+        if self.scan_fraction is None:
+            bar.pulse()
+        else:
+            bar.set_fraction(self.scan_fraction)
+
+    def poll_manual_scan(self):
+        if self.scan_process is None:
+            return GLib.SOURCE_REMOVE
+        data = read(self.scan_progress_path)
+        if data.get('ticket') != self.scan_ticket:
+            data = {}
+        exit_code = self.scan_process.poll()
+        if exit_code is None:
+            total = data.get('total', 0)
+            done = data.get('done', 0)
+            if total:
+                self.scan_fraction = done / total if done else None
+                self.scan_feedback = f'{done}/{total} ubicaciones recorridas · {data.get("files", 0):,} elementos en la actual'
+            self.show_scan_progress()
+            return GLib.SOURCE_CONTINUE
+
+        self.scan_process = None
+        if self.scan_smb_roots and not exit_code and data.get('finished') and not data['partial']:
+            config = engine.settings()
+            for item in config['roots']:
+                if item['path'] in self.scan_smb_roots:
+                    item.pop('smb_index_pending', None)
+            self.save_config(config)
+        self.last_index_overview = float('-inf')
+        if exit_code or not data.get('finished'):
+            self.scan_fraction = 0
+            self.scan_feedback = ('Hay otro recorrido activo. Vuelve a intentarlo.' if exit_code == 2
+                                  else 'No se pudo terminar el recorrido.')
+        elif not data['done']:
+            self.scan_fraction = 0
+            self.scan_feedback = 'Sin ubicaciones pendientes de recorrer.'
+        else:
+            self.scan_fraction = 1
+            partial = data['partial']
+            self.scan_feedback = (f'Recorrido parcial · {partial} de {data["done"]} ubicaciones con errores'
+                                  if partial else f'Recorrido terminado · {data["done"]} ubicaciones')
+        self.show_scan_progress()
+        self.poll_index()
+        return GLib.SOURCE_REMOVE
+
+    def refresh(self, resume=False, all_roots=False, force=False, smb_roots=()):
+        if self.scan_process is not None:
+            return
         try:
-            self.index_status.set_text('Solicitando actualización del índice…')
-            subprocess.Popen([sys.executable, __file__, '--index'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.scan_ticket = uuid.uuid4().hex
+            self.scan_feedback = 'Preparando recorrido…'
+            self.scan_fraction = None
+            self.index_status.set_text(self.scan_feedback)
+            action = '--index' if all_roots else '--resume-index-local' if resume else '--index-local'
+            if smb_roots:
+                action = '--index'
+            args = [sys.executable, __file__, action, f'--scan-ticket={self.scan_ticket}']
+            args.extend(f'--index-smb-root={root}' for root in smb_roots)
+            if all_roots and not smb_roots:
+                args.append('--prune-retired')
+            if force:
+                args.append('--force')
+            self.scan_process = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.scan_smb_roots = smb_roots
+            if self.preferences_dialog is not None and hasattr(self, 'index_run'):
+                for button in (self.index_run, self.index_all, self.index_resume):
+                    button.set_sensitive(False)
+            GLib.timeout_add(200, self.poll_manual_scan)
         except OSError as exc:
-            if self.window:
-                self.index_status.set_text(str(exc))
+            self.scan_fraction = 0
+            self.scan_feedback = f'No se pudo iniciar el recorrido: {exc}'
+            self.index_status.set_text(self.scan_feedback)
+        self.show_scan_progress()
 
 
-def write_progress(done, total, path, folder, files):
+def write_progress(done, total, path, folder, files, *, ticket='', finished=False, partial=0):
     target = engine.DATA / 'gtk4-scan-progress.json'
     engine.DATA.mkdir(parents=True, exist_ok=True)
     tmp = target.with_suffix('.tmp')
-    tmp.write_text(json.dumps({'done': done, 'total': total, 'path': path, 'folder': folder, 'files': files}))
+    tmp.write_text(json.dumps({'done': done, 'total': total, 'path': path, 'folder': folder, 'files': files,
+                               'ticket': ticket, 'finished': finished, 'partial': partial}))
     tmp.replace(target)
+
 
 def main():
     if os.geteuid() == 0:
@@ -1087,14 +1435,29 @@ def main():
         except BlockingIOError:
             print('Encuentra se está actualizando. Vuelve a abrirlo al terminar.', file=sys.stderr)
             return 75
-        if '--index' in sys.argv:
-            return 0 if engine.scan(force="--force" in sys.argv, progress=write_progress) else 2
+        for action in ('--index', '--index-local', '--resume-index-local'):
+            if action in sys.argv:
+                ticket = next((arg.partition('=')[2] for arg in sys.argv if arg.startswith('--scan-ticket=')), '')
+                smb_roots = {arg.partition('=')[2] for arg in sys.argv if arg.startswith('--index-smb-root=')}
+
+                def progress(done, total, path, folder, files):
+                    write_progress(done, total, path, folder, files, ticket=ticket)
+
+                def report(done, partial):
+                    write_progress(done, done, '', '', 0, ticket=ticket, finished=True, partial=partial)
+
+                return 0 if engine.scan(force='--force' in sys.argv, progress=progress,
+                                        local_only=action != '--index', resume=action == '--resume-index-local',
+                                        report=report, only_smb=smb_roots or None,
+                                        prune_retired='--prune-retired' in sys.argv) else 2
         app = Encuentra()
         try:
             result = app.run(sys.argv)
         finally:
             app.pool.shutdown(wait=True)
             app.remote_metadata_pool.shutdown(wait=True)
+            app.store_pool.shutdown(wait=True)
+            app.index_coverage.close()
     if app.resume_after_update:
         # Replace the process after closing the GTK connection and releasing
         # the lock. The waiting process cannot block the privileged updater.

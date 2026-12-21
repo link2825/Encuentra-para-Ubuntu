@@ -9,6 +9,7 @@ from io import BytesIO
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import subprocess
@@ -53,19 +54,40 @@ WRITE_META = '''INSERT OR REPLACE INTO file_meta
     (root,path,size,allocated,created,accessed,owner,mode,symlink,empty)
     VALUES(?,?,?,?,?,?,?,?,?,?)'''
 
+METADATA_FIELDS = ('size', 'allocated', 'created', 'accessed', 'owner', 'mode', 'symlink', 'empty')
+# Do not replace known values with missing attributes from another provider.
+MERGE_META = """INSERT INTO file_meta (root,path,size,allocated,created,accessed,owner,mode,symlink,empty)
+    SELECT root,path,?,?,?,?,?,?,?,? FROM files WHERE root=? AND path=? """
+MERGE_FIELDS = ' ON CONFLICT(root,path) DO UPDATE SET ' + ','.join(
+    f'{field}=coalesce(excluded.{field},file_meta.{field})' for field in METADATA_FIELDS
+)
+FILL_FIELDS = (
+    ' ON CONFLICT(root,path) DO UPDATE SET ' + ','.join(
+        f'{field}=coalesce(file_meta.{field},excluded.{field})' for field in METADATA_FIELDS
+    )
+)
+GIO_ATTRIBUTES = ('standard::size,standard::allocated-size,standard::is-symlink,'
+                  'time::created,time::access,time::modified,owner::user,unix::mode')
+LOCAL_FILESYSTEMS = {
+    'ext2', 'ext3', 'ext4', 'btrfs', 'xfs', 'f2fs', 'zfs', 'bcachefs', 'jfs', 'reiserfs',
+    'tmpfs', 'overlay', 'ntfs-fuse', 'ntfs3', 'vfat', 'exfat', 'hfs', 'hfsplus', 'udf', 'iso9660',
+}
 
-def initialize(conn):
-    conn.executescript('''
+
+INDEX_SCHEMA = '''
         CREATE TABLE IF NOT EXISTS file_meta(
             root TEXT NOT NULL, path TEXT NOT NULL, size INTEGER, allocated INTEGER,
             created REAL, accessed REAL, owner TEXT, mode INTEGER, symlink INTEGER, empty INTEGER,
             PRIMARY KEY(root,path)
         ) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS file_meta_migration(
+            id INTEGER PRIMARY KEY CHECK(id=1), last_row INTEGER NOT NULL, complete INTEGER NOT NULL
+        );
         CREATE INDEX IF NOT EXISTS files_ext_modified ON files(ext,modified);
         CREATE INDEX IF NOT EXISTS files_norm ON files(norm);
         CREATE INDEX IF NOT EXISTS files_smart_name
             ON files((ext='/folder') DESC,norm,path,root);
-    ''')
+'''
 
 
 def local_attributes(path, directory, allow_directory_read):
@@ -78,11 +100,15 @@ def local_attributes(path, directory, allow_directory_read):
                 empty = next(children, None) is None
         except OSError:
             pass
+    return stat_attributes(details, directory, empty)
+
+
+def stat_attributes(details, directory, empty=None):
     return (
         None if directory else details.st_size,
         None if directory else details.st_blocks * 512,
         getattr(details, 'st_birthtime', None), details.st_atime, str(details.st_uid),
-        stat.S_IMODE(details.st_mode), link, empty,
+        stat.S_IMODE(details.st_mode), stat.S_ISLNK(details.st_mode), empty,
     )
 
 
@@ -93,23 +119,51 @@ def gio_attributes(info, directory):
     return (
         None if directory else optional('standard::size', info.get_attribute_uint64),
         None if directory else optional('standard::allocated-size', info.get_attribute_uint64),
-        optional('time::created', info.get_attribute_uint64),
-        optional('time::access', info.get_attribute_uint64),
+        optional('time::created', info.get_attribute_uint64) or None,
+        optional('time::access', info.get_attribute_uint64) or None,
         optional('owner::user', info.get_attribute_string),
         optional('unix::mode', lambda key: stat.S_IMODE(info.get_attribute_uint32(key))),
         optional('standard::is-symlink', info.get_attribute_boolean), None,
     )
 
 
+def unescape_mount(value):
+    return re.sub(r'\\([0-7]{3})', lambda match: chr(int(match[1], 8)), value)
+
+
+def ntfs_block_device(source):
+    """Recognize NTFS on a disk or partition using the mounted block device."""
+    try:
+        device = Path(source).resolve(strict=True)
+        if not device.is_relative_to('/dev') or not stat.S_ISBLK(device.stat().st_mode):
+            return False
+        details = subprocess.run(
+            ['/usr/bin/lsblk', '--json', '--nodeps', '--output', 'TYPE,FSTYPE', '--', str(device)],
+            check=True, capture_output=True, text=True, timeout=.5)
+        entries = json.loads(details.stdout)['blockdevices']
+        return len(entries) == 1 and entries[0]['type'] in {'disk', 'part'} and entries[0]['fstype'] == 'ntfs'
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+        return False
+
+
 def mount_points():
-    """Read Linux mount types without enumerating or probing the mount itself."""
-    mounts = {}
-    with open('/proc/self/mountinfo', encoding='utf-8') as source:
-        for line in source:
-            left, right = line.split(' - ', 1)
-            value = left.split()[4]
-            path = value.replace(r'\040', ' ').replace(r'\011', '\t').replace(r'\134', '\\')
-            mounts[Path(path)] = right.split()[0]
+    """Resolve FUSE block mounts using mountinfo and local block metadata only."""
+    with open('/proc/self/mountinfo', encoding='utf-8', errors='surrogateescape') as source:
+        return parse_mounts(source, ntfs_block_device)
+
+
+def parse_mounts(lines, is_ntfs):
+    mounts, checked = {}, {}
+    for line in lines:
+        left, right = line.split(' - ', 1)
+        filesystem, source, _ = right.split(maxsplit=2)
+        if filesystem == 'fuseblk':
+            source = unescape_mount(source)
+            if source not in checked:
+                checked[source] = is_ntfs(source)
+            if checked[source]:
+                filesystem = 'ntfs-fuse'
+        mounts[Path(unescape_mount(left.split()[4]))] = filesystem
     return mounts
 
 
@@ -119,6 +173,67 @@ def nonlocal_mount(path, mounts):
             filesystem = mounts[parent]
             return filesystem in REMOTE_FILESYSTEMS | UNVERIFIED_LOCAL or filesystem.startswith('fuse')
     return True
+
+
+class LocalIndexStat:
+    """Read attributes without traversing links, automounts or non-local mounts."""
+
+    def __init__(self, mounts):
+        self.mounts = mounts
+        self.known_parents = {}
+        self.parent = None
+        self.fd = None
+
+    def close(self):
+        if self.fd is not None:
+            os.close(self.fd)
+            self.fd = None
+        self.parent = None
+
+    def attributes(self, root, path, directory):
+        if not root or not path or not root.startswith('/') or not path.startswith('/'):
+            return None
+        base, target = Path(root), Path(path)
+        if '..' in target.parts or not target.is_relative_to(base) or target == Path('/'):
+            return None
+        parent = target.parent
+        if parent not in self.known_parents:
+            # A mounted ancestor may be local only if the entire path to it is local.
+            types = [self.mounts[p] for p in (parent, *parent.parents) if p in self.mounts]
+            if len(self.known_parents) >= 512:
+                self.known_parents.clear()
+            self.known_parents[parent] = bool(types) and all(t in LOCAL_FILESYSTEMS for t in types)
+        if not self.known_parents[parent] or (
+                target in self.mounts and self.mounts[target] not in LOCAL_FILESYSTEMS):
+            return None
+        flags = os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+        try:
+            if self.parent != parent:
+                self.close()
+                self.fd = os.open('/', flags)
+                for component in parent.parts[1:]:
+                    fd = os.open(component, flags, dir_fd=self.fd)
+                    os.close(self.fd)
+                    self.fd = fd
+                self.parent = parent
+            details = os.stat(target.name, dir_fd=self.fd, follow_symlinks=False)
+            if directory != stat.S_ISDIR(details.st_mode):
+                return None
+            if directory:
+                # An older index can omit hidden children. Absence in SQLite
+                # therefore cannot prove that a folder is empty.
+                fd = os.open(target.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=self.fd)
+                try:
+                    with os.scandir(fd) as children:
+                        empty = next(children, None) is None
+                finally:
+                    os.close(fd)
+                return stat_attributes(details, True, empty)
+            if stat.S_ISREG(details.st_mode):
+                return stat_attributes(details, False)
+        except OSError:
+            self.close()
+        return None
 
 
 @contextmanager

@@ -57,6 +57,12 @@ TEXT_OPERATORS = {
 }
 COLON_FIELDS = {
     'name': 'name', 'nombre': 'name', 'filename': 'name', 'path': 'path', 'ruta': 'path',
+    'stem': 'stem', 'nombre-sin-extension': 'stem',
+    'path-part': 'parent', 'directorio-padre': 'parent',
+    'full-path-length': 'path_length', 'fullpathlen': 'path_length',
+    'path-length': 'path_length', 'longitud-ruta': 'path_length',
+    'len': 'name_length', 'name-length': 'name_length', 'namelen': 'name_length',
+    'longitud-nombre': 'name_length',
     'ext': 'ext', 'extension': 'ext', 'size': 'size', 'tamano': 'size', 'size-on-disk': 'allocated',
     'date-modified': 'modified', 'datemodified': 'modified', 'dm': 'modified', 'modified': 'modified',
     'date-created': 'created', 'datecreated': 'created', 'dc': 'created', 'creado': 'created',
@@ -149,6 +155,11 @@ def fold(value, *, case=False, accent=False):
     if not accent:
         value = ''.join(character for character in value if not unicodedata.combining(character))
     return value
+
+
+def quantity_unit(text):
+    match = re.search(r'[a-z]+$', fold(text))
+    return match[0] if match else ''
 
 
 def quantity(text, field):
@@ -315,7 +326,14 @@ class Parser:
         if raw == 'unknown':
             return Atom(field, 'unknown', None, label or f'{field} desconocido')
         if '..' in raw:
-            lower, upper = (quantity(value.strip(), field) for value in raw.split('..', 1))
+            first, last = (value.strip() for value in raw.split('..', 1))
+            if field in {'size', 'allocated', 'uncompressed', 'duration'}:
+                first_unit, last_unit = quantity_unit(first), quantity_unit(last)
+                if not first_unit and last_unit:
+                    first += ' ' + last_unit
+                elif not last_unit and first_unit:
+                    last += ' ' + first_unit
+            lower, upper = quantity(first, field), quantity(last, field)
             if upper < lower:
                 raise QueryError('El límite superior es menor que el inferior.')
             return Atom(field, 'closed_range', (lower, upper), label or raw)
@@ -406,8 +424,13 @@ class Parser:
                         raise QueryError('Indica los dos límites de tamaño o duración.')
                     self.consume()
                     other = self.read_quantity()
-                    if not other or self.numeric_field(other) != field:
+                    if not other:
                         raise QueryError('Indica unidades compatibles en ambos límites.')
+                    other_field = self.numeric_field(other)
+                    if quantity_unit(candidate) and quantity_unit(other) and other_field != field:
+                        raise QueryError('Indica unidades compatibles en ambos límites.')
+                    if not quantity_unit(candidate):
+                        field = other_field
                     return self.numeric_atom(field, candidate + '..' + other)
                 return self.numeric_atom(field, ('>=' if word == 'desde' else '<=') + candidate)
         self.index = start
@@ -493,6 +516,8 @@ class Parser:
         flags = []
         key, value = raw.split(':', 1)
         key = fold(key)
+        if key == 'path' and fold(value.split(':', 1)[0]) == 'len' and ':' in value:
+            key, value = 'path-length', value.split(':', 1)[1]
         while key in MODIFIERS and key != 'path':
             flags.append(MODIFIERS[key])
             if ':' not in value or fold(value.split(':', 1)[0]) not in {*COLON_FIELDS, *MODIFIERS}:
@@ -511,7 +536,7 @@ class Parser:
             raise QueryError(f'Falta el argumento de {key}.')
         if field in DEFERRED and 'regex' in flags:
             raise QueryError('Las propiedades de lectura diferida no admiten regex.')
-        if field in DEFERRED_NUMERIC | {'size', 'allocated', 'name_length', 'mode'}:
+        if field in DEFERRED_NUMERIC | {'size', 'allocated', 'name_length', 'path_length', 'mode'}:
             return self.numeric_atom(field, fold(value), f'{key} {value}')
         if field in {'modified', 'created', 'accessed'}:
             value = fold(value)

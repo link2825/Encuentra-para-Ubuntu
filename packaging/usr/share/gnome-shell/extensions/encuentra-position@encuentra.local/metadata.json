@@ -1,0 +1,7 @@
+{
+  "uuid": "encuentra-position@encuentra.local",
+  "name": "Posición de Encuentra",
+  "description": "Coloca la ventana principal de Encuentra en el cuarto superior del área de trabajo.",
+  "shell-version": ["50"],
+  "version": 1
+}

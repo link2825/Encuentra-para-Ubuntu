@@ -138,7 +138,7 @@ def notify():
             except BlockingIOError:
                 return True
             state = get_status()
-            if state.get('status') == 'complete' and not state.get('manual') and not launched(state):
+            if state.get('status') == 'complete' and not state.get('manual'):
                 reopen_if_needed(state)
             if not read(USER_STATE / 'preferences.json').get('notifications', True):
                 return True
@@ -199,19 +199,42 @@ def launched(state):
         return False
 
 
+REOPEN_MAX_ATTEMPTS = 3
+REOPEN_RETRY_SECONDS = 10
+
+
 def reopen_if_needed(state):
     marker = USER_STATE / 'last-reopen.json'
-    if read(marker).get('updated') != state.get('updated'):
-        Gio.Subprocess.new([LAUNCHER, '--background'], Gio.SubprocessFlags.NONE)
-        write(marker, {'updated': state.get('updated')})
+    confirmation = read(marker)
+    if confirmation.get('updated') == state.get('updated') and confirmation.get('confirmed'):
+        return
+    if not state.get('updated'):
+        return
+    if launched(state):
+        write(marker, {'updated': state['updated'], 'confirmed': True})
+        return
+
+    attempts_path = USER_STATE / 'reopen-attempts.json'
+    attempts = read(attempts_path)
+    if attempts.get('updated') != state['updated']:
+        attempts = {}
+    count = attempts.get('count', 0)
+    now = time.time()
+    if count >= REOPEN_MAX_ATTEMPTS or 0 <= now - attempts.get('last', 0) < REOPEN_RETRY_SECONDS:
+        return
+    # Record the attempt before launching, including synchronous launch failures.
+    write(attempts_path, {'updated': state['updated'], 'count': count + 1, 'last': now})
+    Gio.Subprocess.new([LAUNCHER, '--background'], Gio.SubprocessFlags.NONE)
 
 
-def official_link(entry):
+def official_link(entry, repository=''):
     value = entry.get('release', '')
+    if repository.rstrip('/') != 'https://link2825.github.io/Encuentra-para-Ubuntu':
+        return None
     if isinstance(value, str) and re.fullmatch(
             re.escape(RELEASES) + r'/tag/[A-Za-z0-9._~-]+', value):
         return value
-    return RELEASES
+    return None
 
 
 def label(text, css=None):
@@ -221,7 +244,7 @@ def label(text, css=None):
     return widget
 
 
-def notes_content(entries):
+def notes_content(entries, repository=""):
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
     for entry in entries:
         box.append(label(display_version(entry['version']), 'heading'))
@@ -237,12 +260,28 @@ def notes_content(entries):
                     found = True
         if not found:
             box.append(label('No hay novedades disponibles para esta versión.'))
-        link = Gtk.LinkButton(uri=official_link(entry), label='Lanzamiento oficial en GitHub',
-                              halign=Gtk.Align.START)
-        box.append(link)
+        url = official_link(entry, repository)
+        if url:
+            box.append(Gtk.LinkButton(uri=url, label='Publicación en GitHub', halign=Gtk.Align.START))
     if not entries:
         box.append(label('No hay versiones disponibles en el historial de este canal.'))
     return box
+
+
+def scrollable_notes(entries, repository):
+    return Gtk.ScrolledWindow(child=notes_content(entries, repository),
+                              hscrollbar_policy=Gtk.PolicyType.NEVER,
+                              max_content_height=225, propagate_natural_height=True)
+
+
+def publication(entry):
+    for field, title in (('published', 'Publicación'), ('catalog_date', 'Catálogo firmado')):
+        try:
+            stamp = datetime.fromisoformat(entry.get(field, '')).astimezone()
+        except (ValueError, TypeError):
+            continue
+        return f'{title} · {stamp:%d/%m/%Y %H:%M}'
+    return ''
 
 
 def message(parent, title, description):
@@ -268,16 +307,17 @@ class UpdatesGroup(Adw.PreferencesGroup):
             ('updated', 'Última actualización'), ('next', 'Próxima comprobación automática'),
             ('status', 'Estado'),
         ):
-            row = Adw.ActionRow(title=title, use_markup=False)
+            row = Adw.ActionRow(title=title, use_markup=False, title_lines=0, subtitle_lines=0)
             self.status_rows[key] = row
             self.add(row)
 
-        actions = Gtk.Box(spacing=8, margin_top=8)
+        actions = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_top=6)
         self.add(actions)
         self.spinner = Gtk.Spinner(visible=False)
         actions.append(self.spinner)
         self.check = self.button('Buscar actualizaciones', self.check_now, actions)
         self.cancel = self.button('Cancelar', self.cancel_probe, actions)
+        self.cancel.set_visible(False)
         self.install = self.button('Actualizar ahora', self.show_available)
         self.news = self.button('Ver novedades', self.show_available)
         self.history = self.button('Historial de versiones', self.show_history)
@@ -312,10 +352,23 @@ class UpdatesGroup(Adw.PreferencesGroup):
 
     def state(self):
         system = get_status()
+        configuration = read(REPOSITORY_CONFIG)
+        channel = configuration.get('channel', 'stable')
+        repository = configuration.get('uri', '')
+        if not repository:
+            return {'status': 'unconfigured', 'channel': channel}
+
+        def same_origin(state):
+            return (state.get('channel') == channel and state.get('installed') == self.version
+                    and state.get('repository', repository) == repository)
+
+        history = {'updated': system.get('updated')}
+        if not same_origin(system):
+            system = history | {'channel': channel, 'repository': repository}
         latest = self.probe_result
-        if (latest.get('checked', 0) >= system.get('checked', 0)
-                and system.get('status') not in ACTIVE and system.get('status') != 'unconfigured'):
-            return system | latest
+        if (same_origin(latest) and latest.get('checked', 0) >= system.get('checked', 0)
+                and system.get('status') not in ACTIVE):
+            return history | latest
         return system
 
     def refresh(self):
@@ -330,7 +383,9 @@ class UpdatesGroup(Adw.PreferencesGroup):
         configured = REPOSITORY_CONFIG.is_file()
         status = state.get('status')
         idle = self.process is None
-        last_auto = get_status().get('checked', 0)
+        system = get_status()
+        last_auto = (system.get('checked', 0) if system.get('channel') == state.get('channel')
+                     and system.get('repository', state.get('repository')) == state.get('repository') else 0)
         if policy.get('automatic_check', True):
             next_check = date(last_auto + hours * 3600) if last_auto else 'En el próximo ciclo del temporizador'
         else:
@@ -410,6 +465,10 @@ class UpdatesGroup(Adw.PreferencesGroup):
         self.spinner.stop()
         self.spinner.set_visible(False)
         self.cancel.set_visible(False)
+        cfg = read(REPOSITORY_CONFIG)
+        if response.get('repository') and (response['repository'] != cfg.get('uri')
+                                           or response.get('channel') != cfg.get('channel', 'stable')):
+            response = {'status': 'changed'}
         self.probe_result = response
         self.refresh()
         if cancelled or not self.get_mapped():
@@ -432,8 +491,8 @@ class UpdatesGroup(Adw.PreferencesGroup):
         if 'releases' not in state:
             self.check_now(history=True)
             return
-        dialog = Adw.AlertDialog(heading='Historial de versiones', content_width=640, content_height=500,
-                                 extra_child=notes_content(state['releases']))
+        dialog = Adw.AlertDialog(heading='Historial de versiones', content_width=440,
+                                 extra_child=scrollable_notes(state['releases'], state.get('repository', '')))
         dialog.add_response('ok', 'Aceptar')
         dialog.present(self)
 
@@ -449,23 +508,16 @@ class UpdatesGroup(Adw.PreferencesGroup):
         visible = [entry for entry in releases
                    if (apt_pkg.version_compare(entry['version'], self.version) > 0
                        and apt_pkg.version_compare(entry['version'], version) <= 0)]
-        channel = 'Pruebas' if state.get('channel') == 'testing' else 'Estable'
-        try:
-            published = datetime.fromisoformat(selected.get('published', '')).astimezone().strftime('%d/%m/%Y %H:%M')
-        except (ValueError, TypeError):
-            published = 'No disponible'
-        size = GLib.format_size(selected['size']) if selected.get('size') else 'No disponible'
-        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
-        content.append(label('Novedades de esta versión', 'heading'))
-        content.append(notes_content(visible or [selected]))
-        content.append(label('¿Deseas descargar e instalar esta actualización?', 'heading'))
+        repository = state.get('repository', '')
+        channel = 'Estable' if state.get('channel') == 'stable' else 'Pruebas'
+        if repository.rstrip('/') != 'https://link2825.github.io/Encuentra-para-Ubuntu':
+            channel += ' · Laboratorio'
+        details = [f'Instalada · {display_version(self.version)}', f'Disponible · {display_version(version)}']
+        metadata = [publication(selected), GLib.format_size(selected['size']) if selected.get('size') else '', channel]
         dialog = Adw.AlertDialog(
-            heading='Actualización disponible',
-            content_width=640,
-            content_height=520,
-            body=(f'Instalada: {display_version(self.version)}   ·   Disponible: {display_version(version)}\n'
-                  f'Publicación: {published}   ·   Descarga: {size}   ·   Canal: {channel}'),
-            extra_child=content,
+            heading='Actualización disponible', content_width=440,
+            body='\n'.join(['  |  '.join(details), '  ·  '.join(item for item in metadata if item)]),
+            extra_child=scrollable_notes(visible or [selected], repository),
         )
         dialog.add_response('later', 'Ahora no')
         dialog.add_response('install', 'Actualizar ahora')
@@ -497,14 +549,14 @@ class InstallProgress(Adw.Application):
         if self.get_active_window():
             self.get_active_window().present()
             return
-        self.window = Adw.ApplicationWindow(application=self, title='Actualizar Encuentra', default_width=560)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, margin_top=22,
-                      margin_bottom=22, margin_start=22, margin_end=22)
+        self.window = Adw.ApplicationWindow(application=self, title='Actualizar Encuentra', default_width=380, resizable=False)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin_top=14,
+                      margin_bottom=14, margin_start=16, margin_end=16)
         self.window.set_content(box)
         box.append(label(f'Encuentra {display_version(self.version)}', 'title-2'))
         self.stage = label('Esperando autorización…')
         box.append(self.stage)
-        self.bar = Gtk.ProgressBar()
+        self.bar = Gtk.ProgressBar(visible=False)
         box.append(self.bar)
         actions = Gtk.Box(spacing=8, halign=Gtk.Align.END)
         self.details = Gtk.Button(label='Ver novedades', visible=False)
@@ -542,7 +594,7 @@ class InstallProgress(Adw.Application):
             if launched(get_status()):
                 state = get_status()
                 self.details.set_visible(True)
-                self.finish(f"Encuentra se ha actualizado correctamente\n"
+                self.finish(f"Actualización completada · Encuentra volvió a abrirse\n"
                             f"{display_version(state.get('previous', '—'))} → "
                             f"{display_version(self.version)} · {date(state.get('updated'))}")
                 return GLib.SOURCE_REMOVE
@@ -556,15 +608,17 @@ class InstallProgress(Adw.Application):
                 self.stage.set_text(MESSAGES.get(status, 'Preparando la instalación…'))
                 if status in ('installing', 'verifying_install', 'recovering'):
                     self.action.set_sensitive(False)
+                self.bar.set_visible(status == 'downloading')
                 if status == 'downloading' and state.get('total'):
                     amount, total = state.get('downloaded', 0), state['total']
-                    fraction = amount / total
+                    fraction = min(1., max(0., amount / total))
                     self.bar.set_fraction(fraction)
                     self.bar.set_text(f'{GLib.format_size(amount)} de {GLib.format_size(total)} · {fraction:.0%}')
                     self.bar.set_show_text(True)
                     return GLib.SOURCE_CONTINUE
         self.bar.set_show_text(False)
-        self.bar.pulse()
+        if self.bar.get_visible():
+            self.bar.pulse()
         return GLib.SOURCE_CONTINUE
 
     def installed(self, process, result):
@@ -576,6 +630,7 @@ class InstallProgress(Adw.Application):
             self.restarting = True
             self.deadline = time.monotonic() + 25
             self.stage.set_text(MESSAGES['restarting'])
+            self.bar.set_visible(False)
             self.action.set_sensitive(False)
             try:
                 Gio.Subprocess.new([LAUNCHER, '--background', '--updates'], Gio.SubprocessFlags.NONE)

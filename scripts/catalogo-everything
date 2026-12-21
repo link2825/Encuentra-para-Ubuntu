@@ -24,6 +24,11 @@ SPEC = {
     'date-modified': ('modified', 'fecha de modificación', 'date', 'indexed', 'dm:enero'),
     'date-created': ('created', 'fecha de creación', 'date', 'indexed-optional', 'dc:today'),
     'date-accessed': ('accessed', 'fecha de acceso', 'date', 'indexed-optional', 'da:today'),
+    'stem': ('stem', 'nombre sin extensión', 'text', 'indexed', 'stem:informe'),
+    'path-part': ('parent', 'directorio padre', 'text', 'indexed', 'path-part:/lab'),
+    'full-path-length': ('path_length', 'longitud de ruta', 'integer', 'indexed', 'full-path-length:>30'),
+    'name-length': ('name_length', 'longitud del nombre', 'integer', 'indexed', 'name-length:>15'),
+    'len': ('name_length', 'longitud del nombre', 'integer', 'indexed', 'len:>15'),
     'file-name-length': ('name_length', 'longitud del nombre', 'integer', 'indexed', 'file-name-length:>10'),
     'parent': ('parent', 'carpeta superior', 'text', 'indexed', 'parent:/lab'),
     'parent-path': ('parent', 'ruta superior', 'text', 'indexed', 'parent-path:/lab'),
@@ -75,6 +80,8 @@ def entry(identifier, category, source, aliases=(), spec=None):
     spec = spec or SPEC.get(identifier)
     field, es, argument, availability, example = spec or (None, '', None, 'unverified', None)
     status = 'compatible' if spec else 'pending'
+    if identifier in {'full-path-length', 'name-length', 'len'}:
+        status = 'partial'
     if spec and (identifier in PARTIAL or availability == 'deferred'):
         status = 'partial'
     if not spec and (identifier in WIN_EXACT or identifier.startswith(WIN_PREFIXES)):
@@ -89,7 +96,9 @@ def entry(identifier, category, source, aliases=(), spec=None):
         'availability': availability, 'cost': {'deferred': 'bounded-file-read', 'indexed': 'sqlite',
                                                'indexed-optional': 'sqlite'}.get(availability),
         'status': status, 'examples': [example] if example else [],
-        'tests': ['tests/test_smart_search.py'] if example else [],
+        'tests': ([('tests/test_test4.py' if identifier in {'stem', 'path-part', 'full-path-length',
+                                                            'name-length', 'len'}
+                   else 'tests/test_smart_search.py')] if example else []),
     }
 
 

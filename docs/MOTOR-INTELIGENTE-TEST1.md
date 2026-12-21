@@ -227,3 +227,22 @@ de aceptación en una sesión gráfica aislada.
 [SQLite EXPLAIN QUERY PLAN](https://sqlite.org/eqp.html) ·
 [Orden de versiones Debian](https://www.debian.org/doc/debian-policy/ch-controlfields.html#version) ·
 [APT Secure](https://manpages.debian.org/testing/apt/apt-secure.8.en.html).
+
+## Cobertura añadida en 0.8.14 TEST4
+
+| Consulta | Alcance comprobado |
+| --- | --- |
+| `stem:informe`, `nombre-sin-extension:informe` | Busca sobre el nombre sin la última extensión. En una carpeta usa el nombre completo. |
+| `name-length:>15`, `namelen:>15`, `longitud-nombre:>15`, `len:>15` | Predicado numérico sobre la longitud del nombre ya indexado. |
+| `full-path-length:>30`, `fullpathlen:>30`, `longitud-ruta:>30`, `path:len:>30` | Predicado numérico sobre la ruta completa tal como se guardó en SQLite. |
+| `path-part:/documentos`, `directorio-padre:/documentos` | Alias del filtro de carpeta padre de Encuentra. Busca una subcadena de la ruta superior almacenada. |
+
+Las longitudes se cuentan en puntos de código Unicode en SQLite. Voidtools
+documenta UTF-16 para `full-path-length:`. La composición de `len:` con
+cualquier propiedad queda pendiente. Los resultados de extensiones, grupos,
+negación y predicados combinados se verifican con rutas locales y registros SMB
+sintéticos. Los argumentos se pasan como parámetros de SQLite.
+
+[Matriz TEST4](auditoria-everything-test4.tsv) ·
+[Funciones de Everything](https://www.voidtools.com/support/everything/search_functions/) ·
+[Modificadores de Everything](https://www.voidtools.com/support/everything/search_modifiers/)
