@@ -10,7 +10,7 @@ Encuentra is a desktop search tool for Ubuntu. Use one search bar to open instal
 
 [![0.8.14 DEB downloads on GitHub Releases](https://img.shields.io/github/downloads/link2825/Encuentra-para-Ubuntu/v0.8.14/encuentra_0.8.14_all.deb?label=DEB%20downloads)](https://github.com/link2825/Encuentra-para-Ubuntu/releases/tag/v0.8.14)
 
-![Encuentra search bar on Ubuntu](docs/capturas/01-encuentra.png)
+![Encuentra search results for an installed app, the app store, and files](docs/capturas/0.8.14/02-busqueda-unificada.png)
 
 ## What you can search
 
@@ -41,11 +41,7 @@ Use the authenticity guide to check the package against the signed index. Once t
 
 ## Screenshots
 
-| Files and folders | Documents |
-| --- | --- |
-| ![Search results by file name](docs/capturas/02-encuentra.png) | ![Document search results](docs/capturas/03-encuentra.png) |
-
-![Encuentra in the GNOME application launcher](docs/capturas/04-encuentra.png)
+[Illustrated guide in Spanish](docs/GUIA.md)
 
 ## Performance over time
 

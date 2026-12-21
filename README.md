@@ -10,7 +10,7 @@ Encuentra es un buscador de escritorio para Ubuntu. Desde una sola barra puedes 
 
 [![Descargas del DEB 0.8.14 en GitHub Releases](https://img.shields.io/github/downloads/link2825/Encuentra-para-Ubuntu/v0.8.14/encuentra_0.8.14_all.deb?label=descargas%20del%20DEB)](https://github.com/link2825/Encuentra-para-Ubuntu/releases/tag/v0.8.14)
 
-![Barra de búsqueda de Encuentra para Ubuntu](docs/capturas/01-encuentra.png)
+![Aplicación instalada, tienda y archivos en una búsqueda de Encuentra](docs/capturas/0.8.14/02-busqueda-unificada.png)
 
 ## Qué puedes buscar
 
@@ -41,11 +41,7 @@ La guía de autenticidad explica cómo comprobar el paquete contra el índice fi
 
 ## Capturas de pantalla
 
-| Archivos y carpetas | Documentos |
-| --- | --- |
-| ![Resultados de una búsqueda por nombre](docs/capturas/02-encuentra.png) | ![Búsqueda de documentos con vista de resultados](docs/capturas/03-encuentra.png) |
-
-![Encuentra en el menú de aplicaciones de GNOME](docs/capturas/04-encuentra.png)
+[Guía ilustrada de Encuentra](docs/GUIA.md)
 
 ## Evolución del rendimiento
 
