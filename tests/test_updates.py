@@ -87,6 +87,15 @@ class UnitTests(unittest.TestCase):
                     updater.update(tick, updater.DEFAULTS, status)
                     self.assertEqual(status['status'], 'deferred')
                     self.assertTrue(status['verified'])
+                    downloads = upgrade.call_count
+                    clock.time.return_value = 200000 + 899
+                    updater.update(tick, updater.DEFAULTS, status)
+                    self.assertEqual((upgrade.call_count, status['status'], status['pending']),
+                                     (downloads, 'deferred', '0.8.12'))
+                    clock.time.return_value = 200000 + 900
+                    clock.monotonic.side_effect = [0, 56]
+                    updater.update(tick, updater.DEFAULTS, status)
+                    self.assertEqual(upgrade.call_count, downloads + 1)
                 updater.update(SimpleNamespace(command='request', version='0.8.11'),
                                updater.DEFAULTS, status)
                 self.assertEqual(status['status'], 'changed')

@@ -1,6 +1,6 @@
 # Manual de Encuentra 0.6.3 (versión de pruebas)
 
-Encuentra es un buscador flotante para Ubuntu. Busca aplicaciones instaladas, sugerencias de la tienda Snap y archivos indexados en ubicaciones locales, NAS SMB y montajes rclone. El índice registra nombres, rutas, extensiones y fechas de modificación; no lee el contenido de los documentos.
+Encuentra es un buscador flotante para Ubuntu. Busca aplicaciones instaladas, sugerencias de la tienda Snap (si las activas en Configuración → General; envía a Snap Store el texto que escribes) y archivos indexados en ubicaciones locales, NAS SMB y montajes rclone. El índice registra nombres, rutas, extensiones y fechas de modificación; no lee el contenido de los documentos.
 
 ## Instalación
 Descarga el archivo DEB de la versión correspondiente en GitHub Releases e instala con `sudo apt install ./encuentra_0.6.3-1_all.deb`. Abre **Encuentra** desde el menú de aplicaciones. El comando técnico del ejecutable es `busca-ai`, pero **el prefijo de búsqueda inteligente dentro de Encuentra es `ia`**.

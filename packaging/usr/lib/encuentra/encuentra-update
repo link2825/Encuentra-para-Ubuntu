@@ -29,6 +29,7 @@ APT_ENV = {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL': 'C',
            'DEBIAN_FRONTEND': 'noninteractive'}
 GUI = b'/usr/lib/encuentra/gui_gtk4.py'
 HOURS = (6, 12, 24, 48, 168)
+DEFERRED_RETRY = 900
 DEFAULTS = {'automatic_check': True, 'automatic_install': True, 'hours': 24}
 
 
@@ -477,8 +478,10 @@ def update(args, policy, state):
     pending = state.get('pending') if state.get('pending_manual') or automatic else ''
     now = int(time.time())
     due = policy['automatic_check'] and is_due(now, state.get('checked', 0), policy['hours'])
-    if not (immediate or manual_check or request or due or pending):
-        if not policy['automatic_check'] and state.get('status') != 'disabled':
+    # Encuentra closes only for a verified download, so space out the retries that repeat it.
+    waiting = state.get('verified') and 0 <= now - state.get('checked', 0) < DEFERRED_RETRY
+    if not (immediate or manual_check or request or due or pending and not waiting):
+        if not pending and not policy['automatic_check'] and state.get('status') != 'disabled':
             state['pending'] = ''
             record('disabled')
         return

@@ -28,6 +28,7 @@ class SQLiteLifecycleTests(unittest.TestCase):
         with engine.database() as conn:
             conn.execute('INSERT INTO files VALUES (?, ?, ?, ?, ?, ?)',
                          ('/lab', '/lab/muestra.txt', 'muestra.txt', 'muestra.txt', 'txt', 0))
+        engine.save({'roots': [{'path': '/lab'}]})
         gc.collect()
         if gc.isenabled():
             gc.disable()

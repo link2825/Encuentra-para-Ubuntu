@@ -25,7 +25,7 @@ import engine
 from local_monitor import LocalMonitor
 from process_identity import set_process_name
 from smb_index import SMBIndex, repass_minutes
-from smart_search import QueryError, VOCAB
+from smart_search import Atom, Group, Query, QueryError, VOCAB
 from update_client import (APP_LOCK, USER_STATE, UpdatesGroup, display_version, get_status,
                            read, ready, transaction_running, write)
 
@@ -119,7 +119,7 @@ class Encuentra(Adw.Application):
         self.scan_feedback = None
         self.scan_fraction = None
         self.preferences_dialog = None
-        self.focus_check_id = 0
+        self.row_metadata = {}
         self.selected_file = None
         self.metadata_serial = 0
         self.background = False
@@ -269,7 +269,6 @@ class Encuentra(Adw.Application):
     def build(self):
         self.window = Adw.ApplicationWindow(application=self, title='Encuentra')
         self.window.set_icon_name('encuentra')
-        self.window.connect('notify::is-active', self.on_window_active)
         self.window.set_default_size(1080, 75)
         self.window.add_css_class('encuentra')
         provider = Gtk.CssProvider()
@@ -315,38 +314,6 @@ class Encuentra(Adw.Application):
         keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         self.window.add_controller(keys)
         self.update_panel()
-
-    def on_window_active(self, window, _pspec):
-        # GTK4 can temporarily deactivate the toplevel when a native
-        # context menu or a transient preferences window receives focus.
-        if window.is_active():
-            if self.focus_check_id:
-                GLib.source_remove(self.focus_check_id)
-                self.focus_check_id = 0
-        elif window.get_visible() and not self.focus_check_id:
-            self.focus_check_id = GLib.timeout_add(500, self.check_window_focus)
-
-    def has_visible_popover(self, widget):
-        if isinstance(widget, Gtk.Popover) and widget.get_visible():
-            return True
-        child = widget.get_first_child()
-        while child is not None:
-            if self.has_visible_popover(child):
-                return True
-            child = child.get_next_sibling()
-        return False
-
-    def check_window_focus(self):
-        self.focus_check_id = 0
-        if not self.window.get_visible() or self.window.is_active():
-            return GLib.SOURCE_REMOVE
-        if self.preferences_dialog is not None and self.preferences_dialog.get_visible():
-            return GLib.SOURCE_REMOVE
-        if self.has_visible_popover(self.window):
-            return GLib.SOURCE_REMOVE
-        # Do not hide on focus loss: GNOME may temporarily deactivate the
-        # window during a resize or when interacting with window decorations.
-        return GLib.SOURCE_REMOVE
 
     def key_pressed(self, controller, keyval, keycode, state):
         if keyval == Gdk.KEY_Escape:
@@ -408,6 +375,9 @@ class Encuentra(Adw.Application):
         q = self.entry.get_text().strip()
         self.apps = []; self.files = []; self.shop = []
         self.metadata_serial += 1
+        for task in self.row_metadata.values():
+            task.cancel()
+        self.row_metadata = {}
         self.selected_file = None
         self.details.set_visible(False)
         self.has_more = False; self.last_query = None
@@ -421,9 +391,6 @@ class Encuentra(Adw.Application):
             self.apps.sort(key=lambda app: (not engine.normalize(app.get_display_name() or '').startswith(n), app.get_display_name() or ''))
             self.apps = self.apps[:12]
             self.pending = GLib.timeout_add(180, self.dispatch, q, False)
-            if len(q) >= 3 and shutil.which('snap'):
-                self.store_pending = (self.serial, q)
-                self.start_store_search()
             self.status.set_text('Buscando…')
         else:
             self.status.set_text('')
@@ -471,11 +438,14 @@ class Encuentra(Adw.Application):
             except QueryError as exc:
                 return [], str(exc), False
         else:
-            filters, mode = ([engine.normalize(query)], [], None, None), 'Por nombre'
+            mode = 'Por nombre'
+            filters = Query(Group('and', (Atom('name', 'contains', query),)), 'name', None, mode, ())
         notices = []
+        config = engine.settings()
+        config['_active_roots'] = [root['path'] for root in config['roots']]
         try:
             with engine.search_database() as conn:
-                rows = engine.search(conn, engine.settings(), filters, limit=101, offset=offset,
+                rows = engine.search(conn, config, filters, limit=101, offset=offset,
                                      notices=notices, cancelled=cancellation.is_set if cancellation else None)
         except QueryError as exc:
             return [], str(exc), False
@@ -485,6 +455,9 @@ class Encuentra(Adw.Application):
         self.pending = 0; self.generation += 1
         gen = self.generation
         self.last_query = (q, natural)
+        if not natural and len(q) >= 3 and engine.settings()['store_search'] and shutil.which('snap'):
+            self.store_pending = (self.serial, q)
+            self.start_store_search()
         future = self.submit_background_job(self.lookup, q, natural, 0, self.search_cancel)
         future.add_done_callback(lambda f: GLib.idle_add(self.show_results, gen, f))
         self.migrate_for_search(gen)
@@ -718,7 +691,10 @@ class Encuentra(Adw.Application):
             label.add_css_class('metadata')
             dates.append(label)
         row.append(dates)
-        task = self.submit_metadata(path, directory)
+        # Redrawing the list reuses the attributes already requested for this search.
+        task = self.row_metadata.get(path)
+        if task is None:
+            task = self.row_metadata[path] = self.submit_metadata(path, directory)
         def update_row(future):
             if row.get_parent() is not None:
                 try:
@@ -917,7 +893,7 @@ class Encuentra(Adw.Application):
         roots = Adw.PreferencesGroup(title='Carpetas indexadas', description='Ubicaciones locales y montajes SMB/GVfs')
         page.add(roots)
         for item in config['roots']:
-            row = Adw.ActionRow(title=unquote(item['path']))
+            row = Adw.ActionRow(title=unquote(item['path']), use_markup=False)
             remove = Gtk.Button(icon_name='user-trash-symbolic', valign=Gtk.Align.CENTER)
             def delete(_button, path=item['path'], row=row):
                 latest = engine.settings()
@@ -938,6 +914,11 @@ class Encuentra(Adw.Application):
         hide.set_active(config.get('hide_technical', True))
         hide.connect('notify::active', lambda row, *_: self.set_option('hide_technical', row.get_active()))
         options.add(hide)
+        store = Adw.SwitchRow(title='Buscar también en la tienda Snap',
+                              subtitle='Envía a Snap Store el texto que escribes en la barra')
+        store.set_active(config['store_search'])
+        store.connect('notify::active', lambda row, *_: self.set_option('store_search', row.get_active()))
+        options.add(store)
         prefix = Adw.EntryRow(title='Prefijo de consultas inteligentes')
         prefix.set_text(config.get('search_prefix', 'ia'))
         prefix.connect('apply', lambda row: self.set_option('search_prefix', row.get_text().strip() or 'ia'))
@@ -1124,7 +1105,7 @@ class Encuentra(Adw.Application):
                     config.setdefault('smb_index', {}).setdefault('roots', {}).setdefault(path, 'repass')
                 config['roots'].append(item)
                 self.save_config(config)
-                group.add(Adw.ActionRow(title=unquote(path)))
+                group.add(Adw.ActionRow(title=unquote(path), use_markup=False))
                 if not is_smb:
                     self.refresh()
         except GLib.Error as exc:

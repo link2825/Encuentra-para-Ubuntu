@@ -90,6 +90,15 @@ INDEX_SCHEMA = '''
 '''
 
 
+def indexable(path):
+    """SQLite stores UTF-8 text, while a file name can hold any bytes."""
+    try:
+        path.encode()
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def local_attributes(path, directory, allow_directory_read):
     details = os.lstat(path)
     link = stat.S_ISLNK(details.st_mode)
@@ -148,6 +157,8 @@ def ntfs_block_device(source):
 
 def mount_points():
     """Resolve FUSE block mounts using mountinfo and local block metadata only."""
+    if os.name == 'nt':
+        return {}
     with open('/proc/self/mountinfo', encoding='utf-8', errors='surrogateescape') as source:
         return parse_mounts(source, ntfs_block_device)
 
@@ -239,6 +250,12 @@ class LocalIndexStat:
 @contextmanager
 def open_indexed(root, path, mounts):
     """Open by descriptor, refusing symlinks, remote mounts and special files."""
+    if os.name == 'nt':
+        from windows_paths import read_local_file
+
+        with read_local_file(root, path) as stream:
+            yield stream
+        return
     base, target = Path(root), Path(path)
     if not base.is_absolute() or not target.is_absolute() or not target.is_relative_to(base):
         raise OSError('Ruta fuera del índice local')

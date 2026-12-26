@@ -1,0 +1,22 @@
+name: Pruebas
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  pruebas:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - name: Install test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y apt-utils dpkg-dev gnupg gpgv python3-apt python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 desktop-file-utils
+      - run: scripts/test-updates
+        env:
+          PYTHONPATH: packaging/usr/lib/encuentra

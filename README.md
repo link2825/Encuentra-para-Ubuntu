@@ -4,11 +4,11 @@
 
 Encuentra es un buscador de escritorio para Ubuntu. Desde una sola barra puedes abrir aplicaciones instaladas y localizar **archivos y carpetas** en el equipo, en un **NAS por SMB/GVfs** o en ubicaciones ya montadas con **rclone**. El índice SQLite guarda nombres, rutas y fechas de modificación.
 
-**Versión estable 0.8.15-3** · Ubuntu 26.04 · GTK 4 y libadwaita
+**Versión estable 0.8.16** · Ubuntu 26.04 · GTK 4 y libadwaita
 
-[Descargar DEB](https://github.com/link2825/Encuentra-para-Ubuntu/releases/download/v0.8.15-3/encuentra_0.8.15-3_all.deb) · [SHA-256](https://github.com/link2825/Encuentra-para-Ubuntu/releases/download/v0.8.15-3/SHA256SUMS) · [Notas de lanzamiento](https://github.com/link2825/Encuentra-para-Ubuntu/releases/tag/v0.8.15-3) · [Repositorio APT firmado](https://link2825.github.io/Encuentra-para-Ubuntu/)
+[Descargar DEB](https://github.com/link2825/Encuentra-para-Ubuntu/releases/download/v0.8.16/encuentra_0.8.16_all.deb) · [SHA-256](https://github.com/link2825/Encuentra-para-Ubuntu/releases/download/v0.8.16/SHA256SUMS) · [Notas de lanzamiento](https://github.com/link2825/Encuentra-para-Ubuntu/releases/tag/v0.8.16) · [Repositorio APT firmado](https://link2825.github.io/Encuentra-para-Ubuntu/)
 
-[![Descargas del DEB 0.8.15-3 en GitHub Releases](https://img.shields.io/github/downloads/link2825/Encuentra-para-Ubuntu/v0.8.15-3/encuentra_0.8.15-3_all.deb?label=descargas%20del%20DEB)](https://github.com/link2825/Encuentra-para-Ubuntu/releases/tag/v0.8.15-3)
+[![Descargas del DEB 0.8.16 en GitHub Releases](https://img.shields.io/github/downloads/link2825/Encuentra-para-Ubuntu/v0.8.16/encuentra_0.8.16_all.deb?label=descargas%20del%20DEB)](https://github.com/link2825/Encuentra-para-Ubuntu/releases/tag/v0.8.16)
 
 ![Aplicación instalada, tienda y archivos en una búsqueda de Encuentra](docs/capturas/0.8.14/02-busqueda-unificada.png)
 
@@ -33,11 +33,11 @@ Descarga el DEB y `SHA256SUMS` en la misma carpeta y ejecuta:
   printf '%s\n' '========== INICIO DEL RESULTADO =========='
   trap 'printf "%s\n" "========== FIN DEL RESULTADO =========="' EXIT
   sha256sum --check SHA256SUMS
-  sudo apt install ./encuentra_0.8.15-3_all.deb
+  sudo apt install ./encuentra_0.8.16_all.deb
 )
 ```
 
-La guía de autenticidad explica cómo comprobar el paquete contra el índice firmado. Una vez configurado el [origen estable](docs/ACTUALIZACIONES.md#activar-actualizaciones-desde-github), puedes consultar novedades en Configuración e instalar manualmente o dejar que systemd haga la instalación cuando esté habilitada. El intervalo normal de comprobación es de 24 horas. [Verificación de autenticidad](docs/VERIFICACION-0.8.15-3.md)
+La guía de autenticidad explica cómo comprobar el paquete contra el índice firmado. Una vez configurado el [origen estable](docs/ACTUALIZACIONES.md#activar-actualizaciones-desde-github), puedes consultar novedades en Configuración e instalar manualmente o dejar que systemd haga la instalación cuando esté habilitada. El intervalo normal de comprobación es de 24 horas. [Verificación de autenticidad](docs/VERIFICACION-0.8.16.md)
 
 ## Capturas de pantalla
 
@@ -52,6 +52,8 @@ Con **Configuración visible** y bajo condiciones equivalentes en Link28, la med
 ## Problema conocido y recuperación
 
 Cuando falta espacio para descargar una actualización, Encuentra puede mostrar un mensaje genérico de descarga. APT detiene la operación y el diario del actualizador indica la causa. El ajuste del mensaje queda pendiente para una versión posterior.
+
+Desde 0.8.16, la búsqueda en la tienda Snap está desactivada de inicio porque envía a Snap Store el texto que escribes. Actívala en **Configuración → General**.
 
 El índice y las preferencias se guardan en `~/.local/share/busca-ai/`. Conserva esa carpeta al actualizar o recuperar la aplicación. [Versiones anteriores](https://github.com/link2825/Encuentra-para-Ubuntu/releases) · [Recuperación](docs/ACTUALIZACIONES.md#recuperación-de-test1) · [Pruebas de 0.8.13-1](docs/PRUEBAS-ACTUALIZACIONES.md#0813-1-estable)
 

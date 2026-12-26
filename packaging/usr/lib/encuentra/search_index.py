@@ -129,6 +129,20 @@ class Compiler:
 
     def visibility(self, alias):
         clauses, args = [], []
+        if '_active_roots' in self.config:
+            roots = self.config['_active_roots']
+            # Unary + keeps SQLite on the ordered name index instead of the root index.
+            criterion, parameters = member(f'+{alias}.root', roots)
+            clauses.append(criterion)
+            args.extend(parameters)
+            # A file under two configured roots belongs to the innermost one.
+            nested = [root for root in roots
+                      if any(root != other and root.startswith(other.rstrip('/') + '/') for other in roots)]
+            if nested:
+                criterion, parameters = member('n.root', nested)
+                clauses.append(f'NOT EXISTS(SELECT 1 FROM files n WHERE {criterion} AND n.path={alias}.path '
+                               f'AND length(n.root)>length({alias}.root))')
+                args.extend(parameters)
         for path in self.config.get('excludes', ()):
             condition, params = contained(f'{alias}.path', path)
             clauses.append(f'NOT {condition}')
@@ -169,7 +183,7 @@ class Compiler:
                 args.extend(('.' + ext, '.' + ext))
             return '(' + ' OR '.join(clauses) + ')', args
         if field == 'location':
-            return location_filter(value, self.config)
+            return self.config.get('_location_filter', location_filter)(value, self.config)
         if field == 'duplicates':
             visibility, args = self.visibility('d')
             extra = ''.join(' AND ' + criterion for criterion in visibility)
@@ -315,6 +329,9 @@ def search(conn, config, query, limit, offset, technical_file, notices=None, can
     if compiler.regex_exhausted:
         flags.append('La expresión regular superó el límite de tiempo; resultados incompletos')
     if filters:
+        local = config.get('_local_roots')
+        if local is not None:
+            rows = [row for row in rows if row[-1] in local]
         rows = read_candidates(rows, filters, flags, cancelled)[offset:offset + limit]
     elif compiler.metadata:
         flags.append('Las propiedades no indexadas quedan fuera de los resultados')

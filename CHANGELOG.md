@@ -1,5 +1,31 @@
 # Historial de versiones
 
+## 0.8.16
+
+### Cambios importantes
+
+- La búsqueda en la tienda Snap queda desactivada de inicio, porque envía a Snap Store el texto escrito. Se activa en Configuración → General.
+
+### Correcciones de errores
+
+- Una carpeta vacía o desmontada conserva su índice anterior.
+- Un nombre de archivo que no es UTF-8 se omite sin detener la indexación.
+- Las carpetas quitadas de Configuración dejan de aparecer en los resultados.
+- Un archivo incluido en dos carpetas indexadas aparece una sola vez.
+- Los nombres de carpeta con «&» se muestran completos en Configuración.
+
+### Mejoras de rendimiento
+
+- La búsqueda por nombre aprovecha el índice y se cancela al seguir escribiendo.
+- La indexación guarda por lotes y la consulta de atributos ya no espera a que termine.
+- Al redibujar los resultados se reutilizan los atributos ya consultados.
+- Una actualización aplazada se reintenta cada 15 minutos en lugar de cada minuto.
+
+### Problemas conocidos
+
+- Una carpeta que se vació con Encuentra cerrado conserva sus entradas anteriores y queda como recorrido parcial.
+- Un disco desmontado dentro de una carpeta indexada pierde sus entradas en el siguiente recorrido.
+
 ## 0.8.15-3
 
 ### Correcciones de errores

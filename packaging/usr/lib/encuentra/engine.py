@@ -32,7 +32,7 @@ def normalize(value):
 
 def settings():
     data=json.loads(CONFIG.read_text()) if CONFIG.exists() else {}
-    for key,value in [('roots',[]),('excludes',[]),('model',''),('minutes',30),('search_prefix','ia'),('hide_technical',True)]:
+    for key,value in [('roots',[]),('excludes',[]),('model',''),('minutes',30),('search_prefix','ia'),('hide_technical',True),('store_search',False)]:
         data.setdefault(key,value)
     return data
 
@@ -211,7 +211,7 @@ def remember_metadata(path, directory, info):
         return
     attributes = search_metadata.gio_attributes(info, directory)
     try:
-        with closing(sqlite3.connect((DATA/'files.db').as_uri()+'?mode=rw', uri=True, timeout=.25)) as conn, conn:
+        with closing(sqlite3.connect((DATA/'files.db').as_uri()+'?mode=rw', uri=True, timeout=0)) as conn, conn:
             conn.executemany(search_metadata.MERGE_META + search_metadata.MERGE_FIELDS,
                              [(*attributes, root, path) for root in roots])
     except sqlite3.OperationalError:
@@ -416,6 +416,7 @@ def scan(force=False, progress=None, *, local_only=False, resume=False, report=N
                 conn.execute('CREATE TEMP TABLE IF NOT EXISTS seen(path TEXT PRIMARY KEY)')
                 conn.execute('DELETE FROM seen')
                 entry_error = None
+                vacated = False
                 try:
                     if is_remote(base):
                         pending=[Gio.File.new_for_uri(base)]
@@ -423,13 +424,16 @@ def scan(force=False, progress=None, *, local_only=False, resume=False, report=N
                             folder=pending.pop()
                             enum=folder.enumerate_children('standard::name,standard::type,' + search_metadata.GIO_ATTRIBUTES,Gio.FileQueryInfoFlags.NONE,None)
                             while info:=enum.next_file(None):
-                                child=folder.get_child(info.get_name());path=child.get_uri();isdir=info.get_file_type()==Gio.FileType.DIRECTORY
+                                child=folder.get_child(info.get_name());path=child.get_uri()
+                                if not search_metadata.indexable(info.get_name()):continue
+                                isdir=info.get_file_type()==Gio.FileType.DIRECTORY
                                 name=info.get_name();mtime=info.get_modification_date_time();stamp=mtime.to_unix() if mtime else 0
                                 ext=FOLDER_EXT if isdir else Path(name).suffix.lower().lstrip('.')
                                 conn.execute(UPSERT_FILE,(base,path,name,normalize(name),ext,stamp))
                                 conn.execute(search_metadata.WRITE_META, (base, path, *search_metadata.gio_attributes(info, isdir)))
                                 conn.execute('INSERT OR IGNORE INTO seen(path) VALUES(?)',(path,));count+=1
                                 if isdir:pending.append(child)
+                                if count%1000==0:conn.commit()
                                 if progress and count%200==0:progress(done,len(roots),base,path,count)
                             enum.close(None)
                     else:
@@ -450,6 +454,8 @@ def scan(force=False, progress=None, *, local_only=False, resume=False, report=N
 
                             for name,isdir in [(d,True) for d in dirs]+[(f,False) for f in files]:
                                 path=os.path.join(current,name)
+                                if not search_metadata.indexable(path):
+                                    continue
                                 try:
                                     try:
                                         stamp = (os.lstat(path).st_mtime if local_only else
@@ -469,9 +475,16 @@ def scan(force=False, progress=None, *, local_only=False, resume=False, report=N
                                 conn.execute(UPSERT_FILE,(base,path,name,normalize(name),ext,stamp))
                                 conn.execute(search_metadata.WRITE_META, (base, path, *attrs))
                                 conn.execute('INSERT OR IGNORE INTO seen(path) VALUES(?)',(path,));count+=1
+                                if count % 1000 == 0:
+                                    conn.commit()
                                 if progress and count % 200 == 0:
                                     progress(done, len(roots), base, current, count)
-                    if entry_error is None:
+                    # An unmounted disk or rclone folder looks like an empty directory.
+                    vacated = (conn.execute('SELECT 1 FROM seen').fetchone() is None and
+                               conn.execute('SELECT 1 FROM files WHERE root=?', (base,)).fetchone() is not None)
+                    if vacated:
+                        status = 'Parcial: ubicación vacía o desmontada; se conserva el índice anterior'
+                    elif entry_error is None:
                         conn.execute('DELETE FROM files WHERE root=? AND path NOT IN (SELECT path FROM seen)', (base,))
                         conn.execute('DELETE FROM file_meta WHERE root=? AND path NOT IN (SELECT path FROM seen)', (base,))
                         status = 'Actualizado'
@@ -484,7 +497,7 @@ def scan(force=False, progress=None, *, local_only=False, resume=False, report=N
                 conn.commit()
                 done += 1
                 partial += status != 'Actualizado'
-                if local_only and status == 'Actualizado':
+                if local_only and (status == 'Actualizado' or vacated and entry_error is None):
                     remaining.remove(base)
                     save_pending_local_roots(remaining, force)
                 if progress:progress(done,len(roots),base,base,count)

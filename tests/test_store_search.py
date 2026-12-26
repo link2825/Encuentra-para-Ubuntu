@@ -40,18 +40,26 @@ class StoreSearchTests(unittest.TestCase):
                 with engine.database() as db:
                     db.execute('INSERT INTO files VALUES(?,?,?,?,?,?)',
                                (directory, directory + '/local.pdf', 'local.pdf', 'local.pdf', 'pdf', 1))
+                engine.save({'roots': [{'path': directory}]})
                 app.changed()
+                app.dispatch(query, False)
+                self.assertTrue(entered.empty(), 'La tienda recibió texto sin permiso')
+                engine.save({'roots': [{'path': directory}], 'store_search': True})
+                app.changed()
+                self.assertTrue(entered.empty(), 'La tienda no esperó la pausa al escribir')
+                app.dispatch(query, False)
                 self.assertEqual(entered.get(timeout=1), 'consulta1')
                 for number in range(2, 9):
                     query = f'consulta{number}'
                     app.changed()
+                    app.dispatch(query, False)
 
                 rows, _, _ = app.pool.submit(app.lookup, 'local', False).result(timeout=1)
                 self.assertEqual([row[1] for row in rows], ['local.pdf'])
                 self.assertTrue(entered.empty(), 'Se ejecutaron consultas de tienda obsoletas')
                 allow_first.set()
 
-                for _ in range(4):
+                while app.shop != [('consulta8', '')]:
                     callback, args = callbacks.get(timeout=1)
                     callback(*args)
                 self.assertEqual(entered.get_nowait(), 'consulta8')

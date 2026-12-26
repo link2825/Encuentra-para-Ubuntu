@@ -133,6 +133,8 @@ class LocalMonitor:
                     self.watches[key] = monitor
                 with os.scandir(folder) as items:
                     for entry in items:
+                        if not search_metadata.indexable(entry.path):
+                            continue
                         child = Path(entry.path)
                         if child in self.mounts and not self.local_path(root, child):
                             continue
@@ -155,7 +157,7 @@ class LocalMonitor:
         for item in (file, other):
             if item is not None and item.get_path() is not None:
                 path = Path(item.get_path())
-                if path != root:
+                if path != root and search_metadata.indexable(str(path)):
                     self.pending.add((root, path))
         if self.pending and self.flush_source is None:
             self.flush_source = self.schedule(150, self.flush)
