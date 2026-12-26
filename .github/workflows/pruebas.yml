@@ -18,5 +18,3 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y apt-utils dpkg-dev gnupg gpgv python3-apt python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 desktop-file-utils
       - run: scripts/test-updates
-        env:
-          PYTHONPATH: packaging/usr/lib/encuentra
